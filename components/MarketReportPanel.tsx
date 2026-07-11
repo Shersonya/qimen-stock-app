@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 
 import {
   ERROR_CODES,
+  MAX_BACKTEST_ITEMS,
   getErrorMessage,
   isApiErrorResponse,
   type ApiError,
@@ -11,6 +12,8 @@ import {
   type BacktestApiSuccessResponse,
   type MarketScreenFilters,
   type MarketScreenResultItem,
+  type QimenPatternConfigOverride,
+  type QimenRiskConfigOverride,
 } from '@/lib/contracts/qimen';
 import {
   getDemoBacktestResponse,
@@ -28,6 +31,8 @@ import { ErrorNotice } from '@/components/ErrorNotice';
 type MarketReportPanelProps = {
   items: MarketScreenResultItem[];
   filters: MarketScreenFilters | null;
+  patternConfigOverride?: QimenPatternConfigOverride;
+  riskConfigOverride?: QimenRiskConfigOverride;
 };
 
 function createFallbackError(): ApiError {
@@ -48,6 +53,12 @@ function downloadFile(filename: string, content: string, mimeType: string) {
   URL.revokeObjectURL(url);
 }
 
+function formatSignedPercent(value: number) {
+  const percent = value * 100;
+
+  return `${percent > 0 ? '+' : ''}${percent.toFixed(2)}%`;
+}
+
 function MetricCard({
   label,
   value,
@@ -66,6 +77,8 @@ function MetricCard({
 export function MarketReportPanel({
   items,
   filters,
+  patternConfigOverride,
+  riskConfigOverride,
 }: MarketReportPanelProps) {
   const [lookbackDays, setLookbackDays] = useState(60);
   const [isBacktesting, setIsBacktesting] = useState(false);
@@ -79,13 +92,6 @@ export function MarketReportPanel({
     setIsBacktesting(true);
 
     try {
-      const eligibleItems = items.filter(
-        (
-          item,
-        ): item is MarketScreenResultItem & {
-          patternSummary: NonNullable<MarketScreenResultItem['patternSummary']>;
-        } => Boolean(item.patternSummary),
-      );
       let payload: BacktestApiResponse | null = null;
       let ok = true;
 
@@ -98,12 +104,13 @@ export function MarketReportPanel({
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            items: eligibleItems.map((item) => ({
+            items: items.map((item) => ({
               stock: item.stock,
-              patternSummary: item.patternSummary,
             })),
             lookbackDays,
             strategyLabel,
+            patternConfigOverride,
+            riskConfigOverride,
           }),
         });
 
@@ -255,17 +262,18 @@ export function MarketReportPanel({
       <div className="mt-5 rounded-[1.25rem] border border-[var(--border-soft)] bg-[var(--surface-overlay)] px-4 py-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="mystic-section-label">历史回测</p>
+            <p className="mystic-section-label">历史信号验证</p>
             <h4 className="mt-2 text-xl font-semibold text-[var(--text-primary)]">
               {strategyLabel}
             </h4>
             <p className="mt-2 text-sm leading-7 text-[var(--text-secondary)]">
-              当前规则按“时干用神落生门或值符定义为涨，其余默认记为观望”进行历史日线回测。
+              对当前股票列表逐日重新起局，信号只使用当时可知信息，并与下一交易日结果对齐。
+              单次最多验证 {MAX_BACKTEST_ITEMS} 只，超出部分会明示列入未执行统计。
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <select
-              aria-label="回测窗口"
+              aria-label="历史验证窗口"
               className="mystic-select min-w-[160px]"
               onChange={(event) => setLookbackDays(Number(event.target.value))}
               value={lookbackDays}
@@ -276,40 +284,84 @@ export function MarketReportPanel({
             </select>
             <button
               className="mystic-button-secondary"
-              disabled={items.every((item) => !item.patternSummary) || isBacktesting}
+              disabled={items.length === 0 || isBacktesting}
               onClick={() => void handleRunBacktest()}
               type="button"
             >
-              {isBacktesting ? '回测中...' : '运行历史回测'}
+              {isBacktesting ? '验证中...' : '运行历史验证'}
             </button>
           </div>
         </div>
 
         {error ? (
           <div className="mt-4">
-            <ErrorNotice error={error} title="回测异常" />
+            <ErrorNotice error={error} title="历史验证异常" />
           </div>
         ) : null}
 
         {backtest ? (
           <div className="mt-4 space-y-4" data-testid="backtest-summary">
-            <div className="grid gap-4 xl:grid-cols-4">
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
               <MetricCard label="样本总数" value={`${backtest.summary.totalSamples}`} />
               <MetricCard
-                label="命中率"
+                label="方向命中率"
                 value={`${(backtest.summary.hitRate * 100).toFixed(1)}%`}
               />
+              <MetricCard
+                label="策略平均一日收益"
+                value={formatSignedPercent(backtest.summary.returnStats.averageStrategyReturn)}
+              />
+              <MetricCard
+                label="全持有基准"
+                value={formatSignedPercent(backtest.summary.returnStats.averageBenchmarkReturn)}
+              />
+              <MetricCard
+                label="平均超额收益"
+                value={formatSignedPercent(backtest.summary.returnStats.averageExcessReturn)}
+              />
               <MetricCard label="纳入股票" value={`${backtest.includedStocks}`} />
-              <MetricCard label="回测区间" value={`${backtest.range.from} - ${backtest.range.to}`} />
+              <MetricCard
+                label="请求 / 接受"
+                value={`${backtest.requestedStocks} / ${backtest.acceptedStocks}`}
+              />
+              <MetricCard label="验证区间" value={`${backtest.range.from} - ${backtest.range.to}`} />
             </div>
             <div className="rounded-[1.15rem] border border-[var(--border-soft)] bg-[var(--surface-muted)] px-4 py-4">
-              <p className="mystic-section-label">预测规则</p>
+              <p className="mystic-section-label">无前视验证口径</p>
               <p className="mt-2 text-sm leading-7 text-[var(--text-secondary)]">
                 {backtest.predictionRule}
               </p>
+              <div className="mt-3 grid gap-2 text-sm leading-6 text-[var(--text-secondary)] lg:grid-cols-2">
+                <p>
+                  <span className="text-[var(--text-primary)]">信号时点：</span>
+                  {backtest.methodology.signalTiming}
+                </p>
+                <p>
+                  <span className="text-[var(--text-primary)]">验证目标：</span>
+                  {backtest.methodology.outcomeWindow}
+                </p>
+                <p>
+                  <span className="text-[var(--text-primary)]">策略收益：</span>
+                  {backtest.methodology.returnPolicy}
+                </p>
+                <p>
+                  <span className="text-[var(--text-primary)]">基准：</span>
+                  {backtest.methodology.benchmark}
+                </p>
+              </div>
+              {backtest.methodology.caveats.map((caveat) => (
+                <p className="mt-2 text-xs leading-5 text-[var(--text-muted)]" key={caveat}>
+                  口径限制：{caveat}
+                </p>
+              ))}
               {backtest.skippedStocks.length > 0 ? (
                 <p className="mt-2 text-sm text-[var(--text-muted)]">
                   已跳过: {backtest.skippedStocks.join('、')}
+                </p>
+              ) : null}
+              {backtest.truncatedStocks > 0 ? (
+                <p className="mt-2 text-sm text-[#f3dfb1]">
+                  超出上限：{backtest.truncatedStocks} 只未执行历史验证。
                 </p>
               ) : null}
             </div>

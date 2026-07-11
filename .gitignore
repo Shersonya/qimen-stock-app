@@ -1,5 +1,7 @@
 node_modules
 .next
+.edgeone
+.tef_dist
 .vercel
 .playwright-cli
 .swc

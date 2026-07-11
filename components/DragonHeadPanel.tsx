@@ -32,6 +32,10 @@ function formatProviderStatus(data: DragonHeadMonitorResponse['sourceStatus']) {
   return `数据源 ${availableCount}/${data.length} 可用`;
 }
 
+function formatNullableMetric(value: number | null, suffix = '') {
+  return value === null ? '不可用' : `${value}${suffix}`;
+}
+
 function getProviderLabel(provider: DragonHeadProviderName) {
   switch (provider) {
     case 'intradayQuote':
@@ -76,7 +80,7 @@ function getScoreQuality(item: DragonHeadCandidate) {
   if (confidence <= 0.45 || missingCount >= 3) {
     return {
       label: '严重缺失',
-      detail: `缺失 ${missingCount} 项，需先人工复核`,
+      detail: `${missingCount} 项关键因子不可用，需先人工复核`,
       className: 'border-rose-400/40 bg-rose-500/10 text-rose-100',
     };
   }
@@ -84,7 +88,7 @@ function getScoreQuality(item: DragonHeadCandidate) {
   if (missingCount > 0) {
     return {
       label: '降级评分',
-      detail: `缺失 ${missingCount} 项实时因子`,
+      detail: `${missingCount} 项实时因子不可用`,
       className: 'border-amber-400/40 bg-amber-500/10 text-amber-100',
     };
   }
@@ -224,7 +228,11 @@ export function DragonHeadPanel({
               <div>
                 <p className="mystic-section-label">市场状态 / 主线切换</p>
                 <h4 className="mt-2 text-xl font-semibold text-[var(--text-primary)]">
-                  {monitor.aiAdviceEnabled ? 'AI 建议可用' : '熔断已触发'}
+                  {monitor.aiAdviceEnabled
+                    ? 'AI 建议可用'
+                    : monitor.circuitBreaker.triggered
+                      ? '熔断已触发'
+                      : '关键数据不足，仅供观察'}
                 </h4>
               </div>
               <span className="mystic-chip">切换指令 {monitor.trendSwitch.instruction}</span>
@@ -237,7 +245,8 @@ export function DragonHeadPanel({
                   {monitor.newTheme.label}
                 </p>
                 <p className="mt-2 text-sm text-[var(--text-secondary)]">
-                  首板 {monitor.newTheme.firstBoardCount} / 均分 {monitor.newTheme.averageStrength}
+                  首板 {formatNullableMetric(monitor.newTheme.firstBoardCount)} / 均分{' '}
+                  {formatNullableMetric(monitor.newTheme.averageStrength)}
                 </p>
               </div>
               <div className="workbench-stat-tile">
@@ -246,7 +255,8 @@ export function DragonHeadPanel({
                   {monitor.oldTheme.label}
                 </p>
                 <p className="mt-2 text-sm text-[var(--text-secondary)]">
-                  龙头 {monitor.oldTheme.leaderStrength} / 弱化 {monitor.oldTheme.weakDays} 天
+                  龙头 {formatNullableMetric(monitor.oldTheme.leaderStrength)} / 弱化{' '}
+                  {formatNullableMetric(monitor.oldTheme.weakDays, '天')}
                 </p>
               </div>
             </div>
@@ -288,9 +298,43 @@ export function DragonHeadPanel({
                 );
               })}
             </div>
+            {monitor.decisionMetricStatus && monitor.decisionMetricStatus.length > 0 ? (
+              <div
+                className="mt-4 grid gap-3 sm:grid-cols-2"
+                data-testid="dragon-head-decision-metrics"
+              >
+                {monitor.decisionMetricStatus.map((item) => (
+                  <div
+                    className="rounded-[1rem] border border-amber-400/30 bg-amber-500/10 p-3 text-sm"
+                    key={item.key}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="font-semibold text-[var(--text-primary)]">{item.label}</p>
+                        <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                          来源 {item.source}
+                        </p>
+                      </div>
+                      <span className="rounded-full border border-amber-400/40 px-2 py-1 text-xs text-amber-100">
+                        {item.available ? formatNullableMetric(item.value) : '不可用'}
+                      </span>
+                    </div>
+                    {item.degradedReason ? (
+                      <p className="mt-2 text-xs leading-5 text-[var(--text-secondary)]">
+                        {item.degradedReason}
+                      </p>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            ) : null}
             {monitor.circuitBreaker.triggered ? (
               <div className="mt-4 rounded-[1rem] border border-amber-400/40 bg-amber-500/10 p-4 text-sm text-[var(--text-primary)]">
                 {monitor.circuitBreaker.reasons.join(' / ')}
+              </div>
+            ) : monitor.circuitBreaker.evaluable === false ? (
+              <div className="mt-4 rounded-[1rem] border border-amber-400/40 bg-amber-500/10 p-4 text-sm text-[var(--text-primary)]">
+                熔断指标不完整，当前不能得出“未触发”结论，已按观察模式处理。
               </div>
             ) : null}
           </section>
@@ -307,19 +351,22 @@ export function DragonHeadPanel({
               <div className="workbench-stat-tile">
                 <span className="text-sm text-[var(--text-secondary)]">跌停家数</span>
                 <p className="mt-2 text-xl font-semibold text-[var(--text-primary)]">
-                  {monitor.circuitBreaker.metrics.limitDownCount}
+                  {formatNullableMetric(monitor.circuitBreaker.metrics.limitDownCount)}
                 </p>
               </div>
               <div className="workbench-stat-tile">
                 <span className="text-sm text-[var(--text-secondary)]">昨日涨停今均幅</span>
                 <p className="mt-2 text-xl font-semibold text-[var(--text-primary)]">
-                  {monitor.circuitBreaker.metrics.yesterdayLimitUpAvgReturn}%
+                  {formatNullableMetric(
+                    monitor.circuitBreaker.metrics.yesterdayLimitUpAvgReturn,
+                    '%',
+                  )}
                 </p>
               </div>
               <div className="workbench-stat-tile">
                 <span className="text-sm text-[var(--text-secondary)]">空间板高度</span>
                 <p className="mt-2 text-xl font-semibold text-[var(--text-primary)]">
-                  {monitor.circuitBreaker.metrics.maxBoardHeight}
+                  {formatNullableMetric(monitor.circuitBreaker.metrics.maxBoardHeight, '板')}
                 </p>
               </div>
             </div>
@@ -339,7 +386,11 @@ export function DragonHeadPanel({
                 缺失实时因子会自动记 0，并在 confidence 与复核提示中明确展示。
               </p>
             </div>
-            {monitor ? <span className="mystic-chip">{monitor.topBoard.label} / {monitor.topBoard.strength} 分</span> : null}
+            {monitor ? (
+              <span className="mystic-chip">
+                {monitor.topBoard.label} / {formatNullableMetric(monitor.topBoard.strength, ' 分')}
+              </span>
+            ) : null}
           </div>
           <div className="mt-4 overflow-x-auto">
             <table className="workbench-settings-table">

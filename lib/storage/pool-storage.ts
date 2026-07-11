@@ -6,7 +6,11 @@ export const ACTIVE_POOL_STORAGE_KEY = 'qimen_active_pool_id';
 export const STOCK_POOL_SNAPSHOT_RETENTION_DAYS = 30;
 
 const TIMESTAMP_PAD_LENGTH = 2;
-const serverStorageState = new Map<string, string>();
+const INERT_STORAGE = {
+  getItem: () => null,
+  setItem: () => undefined,
+  removeItem: () => undefined,
+} satisfies Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 function hasWindowStorage() {
   return typeof window !== 'undefined' && Boolean(window.localStorage);
@@ -17,17 +21,10 @@ function getStorage() {
     return window.localStorage;
   }
 
-  return {
-    getItem(key: string) {
-      return serverStorageState.get(key) ?? null;
-    },
-    setItem(key: string, value: string) {
-      serverStorageState.set(key, value);
-    },
-    removeItem(key: string) {
-      serverStorageState.delete(key);
-    },
-  };
+  // Stock pools are intentionally browser-local. During SSR there is no
+  // durable, user-scoped storage available, so expose an inert adapter rather
+  // than a process-global Map that could leak data between users.
+  return INERT_STORAGE;
 }
 
 function clone<T>(value: T): T {
@@ -120,8 +117,6 @@ export function writeActivePoolId(poolId: string | null) {
 }
 
 export function resetPoolStorageForTests() {
-  serverStorageState.clear();
-
   if (hasWindowStorage()) {
     window.localStorage.removeItem(STOCK_POOL_STORAGE_KEY);
     window.localStorage.removeItem(STOCK_POOL_SNAPSHOT_STORAGE_KEY);

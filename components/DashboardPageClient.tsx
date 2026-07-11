@@ -241,7 +241,13 @@ function DragonHeadStatusCard({
       <div className="mt-4 rounded-[1rem] border border-white/10 bg-white/5 p-4 text-sm text-[var(--text-secondary)]">
         <p>{data.trendSwitch.summary}</p>
         <p className="mt-2">
-          熔断 {data.circuitBreaker.triggered ? '已触发' : '未触发'} / 数据源{' '}
+          熔断{' '}
+          {data.circuitBreaker.triggered
+            ? '已触发'
+            : data.circuitBreaker.evaluable === false
+              ? '不可评估'
+              : '未触发'}{' '}
+          / 数据源{' '}
           {data.sourceStatus.filter((item) => item.available).length}/{data.sourceStatus.length}
         </p>
       </div>
@@ -305,7 +311,7 @@ export function DashboardPageClient() {
         </div>
         {data ? (
           <div className="mystic-chip">
-            更新于 {new Date(data.updatedAt).toLocaleString('zh-CN', { hour12: false })}
+            更新于 {new Date(data.updatedAt).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' })}
           </div>
         ) : null}
       </header>

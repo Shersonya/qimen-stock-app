@@ -33,24 +33,43 @@ describe('POST /api/backtest', () => {
       },
       strategyLabel: '当前筛选策略',
       predictionRule: '时干用神落生门或值符定义为涨，其余默认记为观望。',
+      methodology: {
+        signalTiming: '观察交易日 09:30。',
+        outcomeWindow: '下一交易日收盘相对观察日收盘。',
+        returnPolicy: '涨信号持有，其余现金。',
+        benchmark: '同样本全持有。',
+        caveats: ['未计交易成本。'],
+      },
       includedStocks: 1,
+      requestedStocks: 1,
+      acceptedStocks: 1,
+      truncatedStocks: 0,
       skippedStocks: [],
       summary: {
         label: 'overall',
-        totalSamples: 10,
-        evaluatedSamples: 10,
-        hitSamples: 6,
-        missSamples: 4,
-        hitRate: 0.6,
+        totalSamples: 0,
+        evaluatedSamples: 0,
+        hitSamples: 0,
+        missSamples: 0,
+        hitRate: 0,
         predictedDirectionCounts: {
-          涨: 10,
+          涨: 0,
           跌: 0,
           观望: 0,
         },
         actualDirectionCounts: {
-          涨: 6,
-          跌: 4,
+          涨: 0,
+          跌: 0,
           观望: 0,
+        },
+        returnStats: {
+          evaluatedReturnSamples: 0,
+          averageStrategyReturn: 0,
+          averageBenchmarkReturn: 0,
+          averageExcessReturn: 0,
+          positiveStrategySamples: 0,
+          negativeStrategySamples: 0,
+          flatStrategySamples: 0,
         },
       },
       byStock: {},
@@ -62,13 +81,25 @@ describe('POST /api/backtest', () => {
       createRequest({
         items: [],
         lookbackDays: 60,
+        patternConfigOverride: {
+          bullishUseShen: ['开门'],
+        },
+        riskConfigOverride: {
+          excludeInvalidCorePalaces: false,
+        },
       }),
     );
     const body = await response.json();
 
     expect(response.status).toBe(200);
-    expect(body.summary.hitRate).toBe(0.6);
+    expect(body.summary.hitRate).toBe(0);
     expect(body.lookbackDays).toBe(60);
+    expect(mockedRunMarketScreenBacktest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        patternConfigOverride: { bullishUseShen: ['开门'] },
+        riskConfigOverride: { excludeInvalidCorePalaces: false },
+      }),
+    );
   });
 
   it('maps service errors to API errors', async () => {

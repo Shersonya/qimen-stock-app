@@ -34,12 +34,16 @@ function createDiagnosis(stockCode: string, overrides: Partial<PoolStockDiagnosi
     stockName: stockCode === '600519' ? '贵州茅台' : stockCode === '300750' ? '宁德时代' : stockCode,
     diagnosisTime: '2026-03-21T10:00:00.000Z',
     rating: 'A',
-    totalScore: 82,
+    totalScore: 28,
     riskLevel: '中',
     action: 'WATCH',
     actionLabel: '观察',
     successProbability: 74,
+    confidenceBasis: 'heuristic_rule_score',
+    actionBasis: 'structural_research_label',
     summary: '结构偏强',
+    chartBasis: 'listing_time',
+    chartTime: '2001-08-27T01:30:00.000Z',
     ...overrides,
   };
 }
@@ -55,10 +59,10 @@ describe('StockPoolPageClient', () => {
       stockCodes.map((stockCode, index) =>
         createDiagnosis(stockCode, {
           rating: index === 0 ? 'S' : 'A',
-          totalScore: index === 0 ? 92 : 82,
+          totalScore: index === 0 ? 42 : 28,
           action: index === 0 ? 'BUY' : 'WATCH',
           actionLabel: index === 0 ? '买入' : '观察',
-          successProbability: index === 0 ? 86 : 74,
+          successProbability: index === 0 ? 85 : 74,
         }),
       ),
     );
@@ -117,15 +121,25 @@ describe('StockPoolPageClient', () => {
     await user.click(screen.getByRole('button', { name: '诊断选中 (1)' }));
 
     expect(await screen.findByTestId('diagnosis-compare-table')).toHaveTextContent('贵州茅台');
+    expect(screen.getByTestId('diagnosis-compare-table')).toHaveTextContent(
+      '结构标签 / 规则分',
+    );
 
     const activePool = getActivePool();
 
     expect(activePool?.stocks[0]?.diagnosisResult?.rating).toBe('S');
     expect(activePool?.stocks[0]?.diagnosisResult?.stockName).toBe('贵州茅台');
-    expect(mockedRequestBatchDiagnosis).toHaveBeenCalledWith({
+    expect(activePool?.stocks[0]?.diagnosisResult).toMatchObject({
+      confidenceBasis: 'heuristic_rule_score',
+      actionBasis: 'structural_research_label',
+      chartBasis: 'listing_time',
+      chartTime: '2001-08-27T01:30:00.000Z',
+    });
+    expect(mockedRequestBatchDiagnosis).toHaveBeenCalledWith(expect.objectContaining({
       stockCodes: ['600519'],
       poolId: activePool?.id,
-    });
+      patternConfigOverride: expect.any(Object),
+    }));
   });
 
   it('supports saving snapshots after pool changes', async () => {
@@ -154,6 +168,78 @@ describe('StockPoolPageClient', () => {
     expect(within(snapshotPanel).getByText(/当前新增/)).toBeInTheDocument();
   });
 
+  it('submits a multi-stock pool in one bounded batch instead of exhausting route limits', async () => {
+    const user = userEvent.setup();
+
+    createPool('批量池', [
+      {
+        stockCode: '600519',
+        stockName: '贵州茅台',
+        market: 'SH',
+        addReason: 'manual',
+        addDate: '2026-03-21',
+      },
+      {
+        stockCode: '300750',
+        stockName: '宁德时代',
+        market: 'CYB',
+        addReason: 'manual',
+        addDate: '2026-03-21',
+      },
+    ]);
+
+    renderInWorkbench(<StockPoolPageClient />);
+    await user.click(
+      await screen.findByRole('button', { name: '诊断整个股票池 (2)' }),
+    );
+
+    await waitFor(() => {
+      expect(mockedRequestBatchDiagnosis).toHaveBeenCalledTimes(1);
+    });
+    expect(mockedRequestBatchDiagnosis).toHaveBeenCalledWith(
+      expect.objectContaining({ stockCodes: ['600519', '300750'] }),
+    );
+    expect(await screen.findByTestId('diagnosis-compare-table')).toHaveTextContent(
+      '宁德时代',
+    );
+  });
+
+  it('chunks eleven stocks as 10 + 1 and preserves the successful chunk on failure', async () => {
+    const user = userEvent.setup();
+    const stocks = Array.from({ length: 11 }, (_unused, index) => {
+      const stockCode = String(index + 1).padStart(6, '0');
+
+      return {
+        stockCode,
+        stockName: `样本${index + 1}`,
+        market: 'SZ' as const,
+        addReason: 'manual' as const,
+        addDate: '2026-03-21',
+      };
+    });
+    createPool('十一只验收池', stocks);
+    mockedRequestBatchDiagnosis
+      .mockImplementationOnce(async ({ stockCodes }) =>
+        stockCodes.map((stockCode) => createDiagnosis(stockCode)),
+      )
+      .mockRejectedValueOnce(new Error('second chunk failed'));
+
+    renderInWorkbench(<StockPoolPageClient />);
+    await user.click(
+      await screen.findByRole('button', { name: '诊断整个股票池 (11)' }),
+    );
+
+    await waitFor(() => {
+      expect(mockedRequestBatchDiagnosis).toHaveBeenCalledTimes(2);
+    });
+    expect(mockedRequestBatchDiagnosis.mock.calls[0]?.[0].stockCodes).toHaveLength(10);
+    expect(mockedRequestBatchDiagnosis.mock.calls[1]?.[0].stockCodes).toEqual([
+      '000011',
+    ]);
+    expect(await screen.findByText(/1 只股票诊断失败/)).toBeInTheDocument();
+    expect(getActivePool()?.stocks.filter((stock) => stock.diagnosisResult)).toHaveLength(10);
+  });
+
   it('exposes a real diagnosis link for each pooled stock and keeps rating refresh separate', async () => {
     const user = userEvent.setup();
 
@@ -177,10 +263,11 @@ describe('StockPoolPageClient', () => {
     await user.click(within(poolTable).getByRole('button', { name: '刷新评级' }));
 
     await waitFor(() => {
-      expect(mockedRequestBatchDiagnosis).toHaveBeenCalledWith({
+      expect(mockedRequestBatchDiagnosis).toHaveBeenCalledWith(expect.objectContaining({
         stockCodes: ['600519'],
         poolId: getActivePool()?.id,
-      });
+        patternConfigOverride: expect.any(Object),
+      }));
     });
   });
 

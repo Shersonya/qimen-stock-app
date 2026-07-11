@@ -3,18 +3,15 @@ import { NextRequest, NextResponse } from 'next/server';
 import type { TdxScanRequest, TdxScanResponse } from '@/lib/contracts/strategy';
 import { toErrorResponse } from '@/lib/errors';
 import { scanTdxSignals } from '@/lib/services/tdx-scan';
+import { readGuardedJson } from '@/lib/utils/api-guard';
 
 export const runtime = 'nodejs';
 
 export async function POST(request: NextRequest) {
   try {
-    let payload: Partial<TdxScanRequest> = {};
-
-    try {
-      payload = (await request.json()) as Partial<TdxScanRequest>;
-    } catch {
-      payload = {};
-    }
+    const payload = await readGuardedJson<TdxScanRequest>(request, {
+      rateLimit: { scope: 'tdx-scan', maxRequests: 6 },
+    });
 
     const result = await scanTdxSignals({
       signalType: payload.signalType ?? 'both',

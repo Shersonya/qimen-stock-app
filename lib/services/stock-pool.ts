@@ -11,8 +11,14 @@ import type {
   BatchDiagnosisProgress,
   PoolSnapshot,
   PoolStock,
+  PoolStockDiagnosis,
   RemovedStock,
   StockPool,
+} from '@/lib/contracts/strategy';
+import {
+  MAX_DIAGNOSIS_RULE_CONFIDENCE,
+  MAX_DRAGON_HEAD_STRENGTH_SCORE,
+  MAX_QIMEN_PATTERN_SCORE,
 } from '@/lib/contracts/strategy';
 import {
   createPoolId,
@@ -167,6 +173,25 @@ function normalizeStringList(value: unknown) {
     : [];
 }
 
+function normalizeNumberInRange(
+  value: unknown,
+  minimum: number,
+  maximum: number,
+) {
+  if (
+    (typeof value !== 'number' && typeof value !== 'string') ||
+    (typeof value === 'string' && value.trim() === '')
+  ) {
+    return null;
+  }
+
+  const parsed = Number(value);
+
+  return Number.isFinite(parsed) && parsed >= minimum && parsed <= maximum
+    ? parsed
+    : null;
+}
+
 export function normalizeDragonHeadReview(
   value: unknown,
 ): PoolStock['dragonHeadReview'] | undefined {
@@ -175,10 +200,14 @@ export function normalizeDragonHeadReview(
   }
 
   const candidate = value as Record<string, unknown>;
-  const strengthScore = Number(candidate.strengthScore);
-  const confidence = Number(candidate.confidence);
+  const strengthScore = normalizeNumberInRange(
+    candidate.strengthScore,
+    0,
+    MAX_DRAGON_HEAD_STRENGTH_SCORE,
+  );
+  const confidence = normalizeNumberInRange(candidate.confidence, 0, 1);
 
-  if (!Number.isFinite(strengthScore) || !Number.isFinite(confidence)) {
+  if (strengthScore === null || confidence === null) {
     return undefined;
   }
 
@@ -199,7 +228,7 @@ export function normalizeDragonHeadReview(
 export function normalizeDiagnosisResult(
   value: unknown,
   stockCode: string,
-) {
+): PoolStockDiagnosis | undefined {
   if (!value || typeof value !== 'object') {
     return undefined;
   }
@@ -209,6 +238,16 @@ export function normalizeDiagnosisResult(
   const rating = candidate.rating;
   const riskLevel = candidate.riskLevel;
   const action = candidate.action;
+  const totalScore = normalizeNumberInRange(
+    candidate.totalScore,
+    0,
+    MAX_QIMEN_PATTERN_SCORE,
+  );
+  const successProbability = normalizeNumberInRange(
+    candidate.successProbability,
+    0,
+    MAX_DIAGNOSIS_RULE_CONFIDENCE,
+  );
 
   if (
     rating !== 'S' &&
@@ -227,17 +266,35 @@ export function normalizeDiagnosisResult(
     return undefined;
   }
 
+  if (totalScore === null || successProbability === null) {
+    return undefined;
+  }
+
   return {
     stockCode,
     stockName: normalizeText(candidate.stockName) || stockCode,
     diagnosisTime,
     rating: rating as QimenStockRating,
-    totalScore: Number(candidate.totalScore) || 0,
+    totalScore,
     riskLevel: riskLevel as '低' | '中' | '高',
     action: action as QimenDeepDiagnosisAction,
     actionLabel: normalizeText(candidate.actionLabel) || '观望',
-    successProbability: Number(candidate.successProbability) || 0,
+    successProbability,
+    confidenceBasis:
+      candidate.confidenceBasis === 'heuristic_rule_score'
+        ? 'heuristic_rule_score'
+        : undefined,
+    actionBasis:
+      candidate.actionBasis === 'structural_research_label'
+        ? 'structural_research_label'
+        : undefined,
     summary: normalizeText(candidate.summary),
+    chartBasis: candidate.chartBasis === 'listing_time' ? 'listing_time' : undefined,
+    chartTime:
+      typeof candidate.chartTime === 'string' &&
+      Number.isFinite(Date.parse(candidate.chartTime))
+        ? candidate.chartTime
+        : undefined,
   };
 }
 
@@ -375,15 +432,11 @@ export function normalizePoolSnapshot(value: unknown): PoolSnapshot | null {
 
   const timestamp = normalizeTimestamp(candidate.timestamp);
   const stocks = normalizePoolStocks(candidate.stocks);
-  const stockCountRaw = Number(candidate.stockCount);
-
   return {
     snapshotId,
     poolId,
     timestamp,
-    stockCount: Number.isFinite(stockCountRaw) && stockCountRaw >= 0
-      ? stockCountRaw
-      : stocks.length,
+    stockCount: stocks.length,
     stocks,
   };
 }

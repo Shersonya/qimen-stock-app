@@ -1,4 +1,3 @@
-import { TimeDunjia, type VendorBoard, type VendorPalace } from '@yhjs/dunjia';
 import { Solar } from 'lunar-typescript';
 
 import {
@@ -7,6 +6,8 @@ import {
   type MarketScreenResultItem,
   type MarketScreenWindow,
   type Market,
+  type QimenPalace,
+  type QimenResult,
 } from '@/lib/contracts/qimen';
 import type { RawQimenStockInput } from '@/lib/qimen/auspicious-patterns';
 import { generateQimenChart } from '@/lib/qimen/engine';
@@ -39,6 +40,7 @@ type ScreenableStock = {
   name: string;
   market: Market;
   listingDate: string;
+  listingTime?: string;
 };
 
 export type MarketScreenAnalysisSnapshot = MarketScreenResultItem & {
@@ -87,9 +89,9 @@ function getStem(ganzhi: string): string {
   return Array.from(ganzhi)[0] ?? '';
 }
 
-function normalizeStemForLookup(board: VendorBoard, stem: string): string {
+function normalizeStemForLookup(qimen: QimenResult, stem: string): string {
   if (stem === '甲') {
-    return board.meta.xunHeadGan;
+    return qimen.meta?.xunHeadGan ?? stem;
   }
 
   return stem;
@@ -110,7 +112,7 @@ function buildSolar(datetime: Date) {
 
 export function toChinaDate(
   listingDate: string,
-  listingTime = DEFAULT_LISTING_TIME,
+  listingTime: string = DEFAULT_LISTING_TIME,
 ): Date {
   return new Date(`${listingDate}T${listingTime}:00+08:00`);
 }
@@ -127,51 +129,64 @@ export function getGanzhiSnapshot(datetime: Date): GanzhiSnapshot {
 
 function buildPatternInput(
   stock: ScreenableStock,
-  board: VendorBoard,
+  qimen: QimenResult,
   ganzhi: GanzhiSnapshot,
 ): RawQimenStockInput {
-  const qimen = generateQimenChart(toChinaDate(stock.listingDate));
-
   return {
     stock_id: stock.code,
     stock_name: stock.name,
     qimen_data: {
-      天盘干: board.palaces.map((palace) => palace.skyGan ?? ''),
-      地盘干: board.palaces.map((palace) => palace.groundGan ?? ''),
-      门盘: board.palaces.map((palace) => palace.door?.name ?? '--'),
-      神盘: board.palaces.map((palace) => palace.god?.name ?? '--'),
-      宫位信息: board.palaces.map((palace) => ({
+      天盘干: qimen.palaces.map((palace) => palace.skyGan ?? ''),
+      天盘寄干: qimen.palaces.map((palace) => palace.skyExtraGan ?? null),
+      地盘干: qimen.palaces.map((palace) => palace.groundGan ?? ''),
+      地盘寄干: qimen.palaces.map((palace) => palace.groundExtraGan ?? null),
+      星盘: qimen.palaces.map((palace) => palace.star),
+      门盘: qimen.palaces.map((palace) => palace.door),
+      神盘: qimen.palaces.map((palace) => palace.god),
+      宫位信息: qimen.palaces.map((palace) => ({
         id: palace.position,
-        五行: PALACE_WUXING_MAP[palace.position] ?? '',
-        八卦: palace.name ?? '中',
+        五行: palace.wuxing ?? PALACE_WUXING_MAP[palace.position] ?? '',
+        八卦: palace.name,
+        状态: {
+          空亡: (palace.emptyMarkers?.length ?? 0) > 0,
+        },
       })),
       值使门: qimen.valueDoor,
       全局时间: {
-        日干支: ganzhi.dayGanzhi,
-        时干支: ganzhi.hourGanzhi,
+        日干支: qimen.meta?.dayGanzhi ?? ganzhi.dayGanzhi,
+        时干支: qimen.meta?.hourGanzhi ?? ganzhi.hourGanzhi,
+        旬首干: qimen.meta?.xunHeadGan,
         是否伏吟: qimen.meta?.isFuyin ?? false,
       },
     },
   };
 }
 
-function toWindowResult(stem: string, palace: VendorPalace): MarketScreenWindow {
+function formatWindowStar(star: string) {
+  if (!star || star === EMPTY_SLOT || star.endsWith('星')) {
+    return star || EMPTY_SLOT;
+  }
+
+  return `${star}星`;
+}
+
+function toWindowResult(stem: string, palace: QimenPalace): MarketScreenWindow {
   return {
     stem,
-    palaceName: palace.name ?? '中',
+    palaceName: palace.name,
     position: palace.position,
-    door: palace.door?.name ?? EMPTY_SLOT,
-    star: palace.star?.name ?? EMPTY_SLOT,
-    god: palace.god?.name ?? EMPTY_SLOT,
+    door: palace.door || EMPTY_SLOT,
+    star: formatWindowStar(palace.star),
+    god: palace.god || EMPTY_SLOT,
   };
 }
 
 export function findWindowBySkyStem(
-  board: VendorBoard,
+  qimen: QimenResult,
   stem: string,
 ): MarketScreenWindow {
-  const lookupStem = normalizeStemForLookup(board, stem);
-  const palace = board.palaces.find(
+  const lookupStem = normalizeStemForLookup(qimen, stem);
+  const palace = qimen.palaces.find(
     (item) => item.skyGan === lookupStem || item.skyExtraGan === lookupStem,
   );
 
@@ -186,12 +201,30 @@ export function findWindowBySkyStem(
   return toWindowResult(stem, palace);
 }
 
+function resolveAnalysisContext(
+  stock: ScreenableStock,
+  analysisDatetime?: Date,
+  qimenOverride?: QimenResult,
+) {
+  const datetime =
+    analysisDatetime ??
+    toChinaDate(stock.listingDate, stock.listingTime ?? DEFAULT_LISTING_TIME);
+  const qimen = qimenOverride ?? generateQimenChart(datetime);
+  const fallbackGanzhi = getGanzhiSnapshot(datetime);
+  const ganzhi: GanzhiSnapshot = {
+    monthGanzhi: qimen.meta?.monthGanzhi ?? fallbackGanzhi.monthGanzhi,
+    dayGanzhi: qimen.meta?.dayGanzhi ?? fallbackGanzhi.dayGanzhi,
+    hourGanzhi: qimen.meta?.hourGanzhi ?? fallbackGanzhi.hourGanzhi,
+  };
+
+  return { qimen, ganzhi };
+}
+
 export function analyzeStockWindows(
   stock: ScreenableStock,
+  analysisDatetime?: Date,
 ): MarketScreenResultItem {
-  const datetime = toChinaDate(stock.listingDate);
-  const board = TimeDunjia.create({ datetime });
-  const ganzhi = getGanzhiSnapshot(datetime);
+  const { qimen, ganzhi } = resolveAnalysisContext(stock, analysisDatetime);
 
   return {
     stock: {
@@ -200,18 +233,22 @@ export function analyzeStockWindows(
       market: stock.market,
       listingDate: stock.listingDate,
     },
-    hourWindow: findWindowBySkyStem(board, getStem(ganzhi.hourGanzhi)),
-    dayWindow: findWindowBySkyStem(board, getStem(ganzhi.dayGanzhi)),
-    monthWindow: findWindowBySkyStem(board, getStem(ganzhi.monthGanzhi)),
+    hourWindow: findWindowBySkyStem(qimen, getStem(ganzhi.hourGanzhi)),
+    dayWindow: findWindowBySkyStem(qimen, getStem(ganzhi.dayGanzhi)),
+    monthWindow: findWindowBySkyStem(qimen, getStem(ganzhi.monthGanzhi)),
   };
 }
 
 export function analyzeStockForMarketScreen(
   stock: ScreenableStock,
+  analysisDatetime?: Date,
+  qimenOverride?: QimenResult,
 ): MarketScreenAnalysisSnapshot {
-  const datetime = toChinaDate(stock.listingDate);
-  const board = TimeDunjia.create({ datetime });
-  const ganzhi = getGanzhiSnapshot(datetime);
+  const { qimen, ganzhi } = resolveAnalysisContext(
+    stock,
+    analysisDatetime,
+    qimenOverride,
+  );
 
   return {
     stock: {
@@ -220,9 +257,9 @@ export function analyzeStockForMarketScreen(
       market: stock.market,
       listingDate: stock.listingDate,
     },
-    hourWindow: findWindowBySkyStem(board, getStem(ganzhi.hourGanzhi)),
-    dayWindow: findWindowBySkyStem(board, getStem(ganzhi.dayGanzhi)),
-    monthWindow: findWindowBySkyStem(board, getStem(ganzhi.monthGanzhi)),
-    patternInput: buildPatternInput(stock, board, ganzhi),
+    hourWindow: findWindowBySkyStem(qimen, getStem(ganzhi.hourGanzhi)),
+    dayWindow: findWindowBySkyStem(qimen, getStem(ganzhi.dayGanzhi)),
+    monthWindow: findWindowBySkyStem(qimen, getStem(ganzhi.monthGanzhi)),
+    patternInput: buildPatternInput(stock, qimen, ganzhi),
   };
 }

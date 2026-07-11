@@ -2,6 +2,7 @@ import type { Market } from '@/lib/contracts/qimen';
 import payload from '@/data/market-screen-fallback.generated.json';
 
 export type BundledMarketScreenSnapshot = {
+  source: 'live';
   generatedAt: string;
   sourceFilterDate: string;
   items: Array<{

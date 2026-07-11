@@ -1,4 +1,5 @@
 import type {
+  DragonHeadDecisionMetricStatus,
   DragonHeadMarket,
   DragonHeadProviderStatus,
   DragonHeadSettings,
@@ -38,6 +39,7 @@ export type DragonHeadProviderSnapshot = {
   asOf: string;
   candidates: DragonHeadCandidateInput[];
   sourceStatus: DragonHeadProviderStatus[];
+  decisionMetricStatus: DragonHeadDecisionMetricStatus[];
 };
 
 export interface IntradayQuoteProvider {
@@ -90,6 +92,81 @@ function createUnavailableStatus(
     available: false,
     degradedReason,
   };
+}
+
+function createUnavailableDecisionMetric(
+  key: DragonHeadDecisionMetricStatus['key'],
+  label: string,
+  source: string,
+  degradedReason: string,
+): DragonHeadDecisionMetricStatus {
+  return {
+    key,
+    label,
+    value: null,
+    available: false,
+    source,
+    degradedReason,
+  };
+}
+
+function createDecisionMetricStatus(): DragonHeadDecisionMetricStatus[] {
+  return [
+    createUnavailableDecisionMetric(
+      'newThemeFirstBoardCount',
+      '新题材首板家数',
+      'limit_up_30d_activity_only',
+      '当前只有近 30 日累计涨停次数，不能据此认定当日首板。',
+    ),
+    createUnavailableDecisionMetric(
+      'newThemeAverageStrength',
+      '新题材平均强度',
+      'unavailable',
+      '新题材身份尚未可靠识别，不能汇总其平均强度。',
+    ),
+    createUnavailableDecisionMetric(
+      'oldLeaderStrength',
+      '老主线龙头强度',
+      'unavailable',
+      '老主线龙头身份尚未接入，不能用任意候选分数代替。',
+    ),
+    createUnavailableDecisionMetric(
+      'oldLeaderWeakDays',
+      '老主线连续弱化天数',
+      'unavailable',
+      '尚未接入老主线逐日强度历史，不使用当前分数猜测弱化天数。',
+    ),
+    createUnavailableDecisionMetric(
+      'topBoardStrength',
+      '最高连板强度',
+      'unavailable',
+      '连续板高度未接入，无法确认最高连板及其强度。',
+    ),
+    createUnavailableDecisionMetric(
+      'themeTurnoverGrowthPct',
+      '题材成交额增速',
+      'unavailable',
+      '题材成交额增速尚未接入实时资金流数据源。',
+    ),
+    createUnavailableDecisionMetric(
+      'limitDownCount',
+      '两市跌停家数',
+      'unavailable',
+      '两市实时跌停家数尚未接入。',
+    ),
+    createUnavailableDecisionMetric(
+      'yesterdayLimitUpAvgReturn',
+      '昨日涨停今日平均涨幅',
+      'unavailable',
+      '尚未接入“昨日涨停股”的当日表现样本。',
+    ),
+    createUnavailableDecisionMetric(
+      'maxBoardHeight',
+      '市场最高连板高度',
+      'limit_up_30d_activity_only',
+      '近 30 日累计涨停次数不等于连续板高度，当前按不可用处理。',
+    ),
+  ];
 }
 
 function groupAverage(values: DragonHeadCandidateInput[]) {
@@ -223,7 +300,8 @@ function createLiveSectorBreadthProvider(): SectorBreadthProvider {
           asOf,
           source: 'limit_up_sector_proxy',
           available: true,
-          degradedReason: '板块带动比使用涨停样本与日线代理数据估算。',
+          degradedReason:
+            '板块带动比使用涨停样本与日线代理数据估算；30 日累计涨停次数只代表活跃度，不代表连续板高度。',
         },
       };
     },
@@ -311,11 +389,11 @@ export function createDragonHeadMarketProvider(): DragonHeadMarketProvider {
         const signalTags = [...(quote?.signalTags ?? [])];
 
         if ((limitUpItem?.limitUpCount ?? 0) === 1) {
-          signalTags.push('新题材首板');
+          signalTags.push('近30日单次涨停');
         }
 
         if ((limitUpItem?.limitUpCount ?? 0) >= 2) {
-          signalTags.push('空间板观察');
+          signalTags.push('近30日多次涨停');
         }
 
         return {
@@ -348,12 +426,19 @@ export function createDragonHeadMarketProvider(): DragonHeadMarketProvider {
         if (candidate.sealRatio === null) {
           candidate.reviewFlags.push('封单金额比缺失，需人工复核盘口。');
         }
+
+        if (candidate.limitUpCount !== undefined) {
+          candidate.reviewFlags.push(
+            '涨停次数为近 30 日累计活跃度，不代表首板或连续板高度。',
+          );
+        }
       });
 
       return {
         asOf,
         candidates,
         sourceStatus,
+        decisionMetricStatus: createDecisionMetricStatus(),
       };
     },
   };

@@ -1,5 +1,6 @@
 import type { Market } from '@/lib/contracts/qimen';
 import { getEastMoneySecIdPrefix } from '@/lib/markets';
+import { fetchWithTimeout } from '@/lib/utils/fetch';
 
 const EASTMONEY_INTRADAY_ENDPOINT =
   'https://push2his.eastmoney.com/api/qt/stock/kline/get';
@@ -98,7 +99,7 @@ export async function getStockIntradaySpeed10m(
   let response: Response;
 
   try {
-    response = await fetch(`${EASTMONEY_INTRADAY_ENDPOINT}?${params.toString()}`, {
+    response = await fetchWithTimeout(`${EASTMONEY_INTRADAY_ENDPOINT}?${params.toString()}`, {
       cache: 'no-store',
       headers: {
         accept: 'application/json,text/plain,*/*',

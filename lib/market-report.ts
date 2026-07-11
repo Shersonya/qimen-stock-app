@@ -176,7 +176,7 @@ export function createMarketReportCsv(items: MarketScreenResultItem[]) {
     '总分',
     '评级',
     '能量标签',
-    '预测方向',
+    '规则方向',
     '核心吉格',
     '命中吉格',
     '操作建议',
@@ -258,7 +258,7 @@ export function createMarketReportPrintHtml(args: {
             <th>总分</th>
             <th>评级</th>
             <th>核心吉格</th>
-            <th>预测方向</th>
+            <th>规则方向</th>
           </tr>
         </thead>
         <tbody>${rows}</tbody>

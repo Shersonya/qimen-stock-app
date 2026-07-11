@@ -3,6 +3,7 @@ import type {
   DragonHeadCandidatesRequest,
   DragonHeadCandidatesResponse,
   DragonHeadCircuitBreakerStatus,
+  DragonHeadDecisionMetricKey,
   DragonHeadFactorBreakdown,
   DragonHeadFactorKey,
   DragonHeadMonitorRequest,
@@ -14,6 +15,7 @@ import type {
   TrendSwitchInstruction,
   TrendSwitchState,
 } from '@/lib/contracts/dragon-head';
+import { MAX_DRAGON_HEAD_STRENGTH_SCORE } from '@/lib/contracts/strategy';
 import {
   getDemoDragonHeadCandidatesResponse,
   getDemoDragonHeadMonitorResponse,
@@ -22,7 +24,13 @@ import {
   createDragonHeadMarketProvider,
   type DragonHeadCandidateInput,
 } from '@/lib/services/dragon-head-provider';
-import { createDefaultWorkspaceSettings } from '@/lib/workspace-settings';
+import {
+  createDefaultWorkspaceSettings,
+  normalizeDragonHeadWeights,
+  sanitizeDragonHeadThresholds,
+  sanitizeWorkspaceSettings,
+} from '@/lib/workspace-settings';
+import { parseDragonHeadMode } from '@/lib/utils/dragon-head-mode';
 
 const FORMULA_VERSION = 'dragon-head-v1';
 
@@ -34,8 +42,25 @@ function roundNumber(value: number, digits = 2) {
   return Number(value.toFixed(digits));
 }
 
+function normalizeStrengthValue(value: number | null): number | null {
+  if (value === null || !Number.isFinite(value)) {
+    return null;
+  }
+
+  return clamp(value, 0, MAX_DRAGON_HEAD_STRENGTH_SCORE);
+}
+
 function resolveDragonHeadSettings(value?: DragonHeadSettings): DragonHeadSettings {
-  return value ?? createDefaultWorkspaceSettings().dragonHead;
+  const defaults = createDefaultWorkspaceSettings();
+
+  if (!value) {
+    return defaults.dragonHead;
+  }
+
+  return sanitizeWorkspaceSettings({
+    ...defaults,
+    dragonHead: value,
+  }).dragonHead;
 }
 
 function normalizeFactorValue(
@@ -86,11 +111,18 @@ export function calculateStrengthScore(args: {
   proxyNotes?: Partial<Record<DragonHeadFactorKey, string>>;
   sourceStatus: DragonHeadProviderStatus[];
 }): StrengthScoreResult {
+  const defaultWeights = createDefaultWorkspaceSettings().dragonHead.weights;
+  const weights = normalizeDragonHeadWeights(args.weights, defaultWeights);
   const factorBreakdown = (
-    Object.entries(args.weights) as Array<[DragonHeadFactorKey, number]>
+    Object.entries(weights) as Array<[DragonHeadFactorKey, number]>
   ).map(([key, weight]) => {
-    const rawValue = args.rawFactors[key];
-    const available = args.availability?.[key] ?? rawValue !== null;
+    const candidateRawValue = args.rawFactors[key];
+    const rawValue =
+      candidateRawValue !== null && Number.isFinite(candidateRawValue)
+        ? candidateRawValue
+        : null;
+    const available =
+      (args.availability?.[key] ?? rawValue !== null) && rawValue !== null;
     const normalized = available ? normalizeFactorValue(key, rawValue) : 0;
     const contribution = roundNumber(normalized * weight);
 
@@ -110,8 +142,15 @@ export function calculateStrengthScore(args: {
   const missingFactors = factorBreakdown
     .filter((factor) => !factor.available || factor.rawValue === null)
     .map((factor) => factor.key);
-  const score = roundNumber(
-    factorBreakdown.reduce((total, factor) => total + factor.contribution, 0),
+  const score = clamp(
+    roundNumber(
+      factorBreakdown.reduce(
+        (total, factor) => total + factor.contribution,
+        0,
+      ),
+    ),
+    0,
+    MAX_DRAGON_HEAD_STRENGTH_SCORE,
   );
   const confidence = roundNumber(clamp(1 - missingFactors.length * 0.18, 0.2, 1));
 
@@ -126,48 +165,86 @@ export function calculateStrengthScore(args: {
 }
 
 export function positionAllocation(args: {
-  newStrength: number;
-  oldStrength: number;
-  topStrength: number;
+  newStrength: number | null;
+  oldStrength: number | null;
+  topStrength: number | null;
+  thresholds?: DragonHeadSettings['thresholds'];
+  decisionDataAvailable?: boolean;
   circuitBreakerTriggered?: boolean;
 }): PositionAllocationResult {
+  const defaultThresholds = createDefaultWorkspaceSettings().dragonHead.thresholds;
+  const thresholds = sanitizeDragonHeadThresholds(
+    args.thresholds,
+    defaultThresholds,
+  );
+  const newStrength = normalizeStrengthValue(args.newStrength);
+  const oldStrength = normalizeStrengthValue(args.oldStrength);
+  const topStrength = normalizeStrengthValue(args.topStrength);
+
   if (args.circuitBreakerTriggered) {
     return {
       newLeaderPercent: 0,
       oldCorePercent: 0,
       topBoardPercent: 0,
       forcedFlat: true,
+      dataComplete: true,
       reason: '灾难规避条件已触发，强制空仓并停止 AI 建议。',
     };
   }
 
-  if (args.newStrength >= 90) {
+  if (
+    args.decisionDataAvailable === false ||
+    newStrength === null ||
+    oldStrength === null ||
+    topStrength === null
+  ) {
+    return {
+      newLeaderPercent: 0,
+      oldCorePercent: 0,
+      topBoardPercent: 0,
+      forcedFlat: true,
+      dataComplete: false,
+      reason: '关键决策数据不完整，当前仅展示观察候选，不生成可执行仓位建议。',
+    };
+  }
+
+  if (newStrength >= thresholds.newLeaderStrong) {
     return {
       newLeaderPercent: 50,
       oldCorePercent: 30,
       topBoardPercent: 20,
       forcedFlat: false,
-      reason: '新主线强度达到 90 分以上，优先配置新主线龙头。',
+      dataComplete: true,
+      reason: `新主线强度达到配置阈值 ${thresholds.newLeaderStrong} 分，优先配置新主线龙头。`,
     };
   }
 
-  if (args.newStrength < 90 && args.oldStrength >= 85) {
+  if (
+    newStrength < thresholds.newLeaderStrong &&
+    oldStrength >= thresholds.oldCoreStrong
+  ) {
     return {
       newLeaderPercent: 30,
       oldCorePercent: 50,
       topBoardPercent: 20,
       forcedFlat: false,
-      reason: '新主线尚未完全接棒，保留老核心主仓。',
+      dataComplete: true,
+      reason: `新主线尚未达到 ${thresholds.newLeaderStrong} 分，老核心达到 ${thresholds.oldCoreStrong} 分，保留老核心主仓。`,
     };
   }
 
-  if (args.newStrength < 80 && args.oldStrength < 80 && args.topStrength >= 95) {
+  if (
+    newStrength < thresholds.weakLine &&
+    oldStrength < thresholds.weakLine &&
+    topStrength >= thresholds.topBoardStrong
+  ) {
     return {
       newLeaderPercent: 0,
       oldCorePercent: 0,
       topBoardPercent: 100,
       forcedFlat: false,
-      reason: '双强度不足但最高标极强，切换为只观察最高标。',
+      dataComplete: true,
+      reason: `新老双主线均低于 ${thresholds.weakLine} 分，且最高标达到 ${thresholds.topBoardStrong} 分，只保留最高标观察价值。`,
     };
   }
 
@@ -176,17 +253,18 @@ export function positionAllocation(args: {
     oldCorePercent: 0,
     topBoardPercent: 0,
     forcedFlat: true,
+    dataComplete: true,
     reason: '当前强度未达可执行阈值，维持空仓观望。',
   };
 }
 
 export function detectTrendSwitch(args: {
-  newThemeFirstBoardCount: number;
-  newThemeAverageStrength: number;
-  oldLeaderStrength: number;
-  oldLeaderWeakDays: number;
-  topBoardStrength: number;
-  themeTurnoverGrowthPct: number;
+  newThemeFirstBoardCount: number | null;
+  newThemeAverageStrength: number | null;
+  oldLeaderStrength: number | null;
+  oldLeaderWeakDays: number | null;
+  topBoardStrength: number | null;
+  themeTurnoverGrowthPct: number | null;
   thresholds: DragonHeadSettings['thresholds'];
 }): TrendSwitchState {
   const {
@@ -198,6 +276,42 @@ export function detectTrendSwitch(args: {
     themeTurnoverGrowthPct,
     thresholds,
   } = args;
+
+  const missingMetrics: DragonHeadDecisionMetricKey[] = [
+    newThemeFirstBoardCount === null ? 'newThemeFirstBoardCount' : null,
+    newThemeAverageStrength === null
+      ? 'newThemeAverageStrength'
+      : null,
+    oldLeaderStrength === null
+      ? 'oldLeaderStrength'
+      : null,
+    oldLeaderWeakDays === null ? 'oldLeaderWeakDays' : null,
+    topBoardStrength === null ? 'topBoardStrength' : null,
+    themeTurnoverGrowthPct === null ? 'themeTurnoverGrowthPct' : null,
+  ].filter((item): item is DragonHeadDecisionMetricKey => item !== null);
+
+  if (
+    newThemeFirstBoardCount === null ||
+    newThemeAverageStrength === null ||
+    oldLeaderStrength === null ||
+    oldLeaderWeakDays === null ||
+    topBoardStrength === null ||
+    themeTurnoverGrowthPct === null
+  ) {
+    return {
+      instruction: 'UNAVAILABLE',
+      newThemeFirstBoardCount,
+      newThemeAverageStrength,
+      oldLeaderStrength,
+      oldLeaderWeakDays,
+      topBoardStrength,
+      themeTurnoverGrowthPct,
+      evaluable: false,
+      missingMetrics,
+      summary:
+        '首板、连板、题材资金或老主线连续弱化数据不完整，当前暂停主线切换指令。',
+    };
+  }
 
   let instruction: TrendSwitchInstruction = 'STAY';
   let summary = '暂无足够证据确认主线切换，维持观察。';
@@ -234,6 +348,8 @@ export function detectTrendSwitch(args: {
     oldLeaderWeakDays,
     topBoardStrength,
     themeTurnoverGrowthPct,
+    evaluable: true,
+    missingMetrics: [],
     summary,
   };
 }
@@ -243,38 +359,53 @@ export function evaluateCircuitBreaker(args: {
   config: DragonHeadSettings['circuitBreaker'];
 }): DragonHeadCircuitBreakerStatus {
   const reasons: string[] = [];
+  const missingMetrics: DragonHeadDecisionMetricKey[] = [
+    args.metrics.limitDownCount === null ? 'limitDownCount' : null,
+    args.metrics.yesterdayLimitUpAvgReturn === null
+      ? 'yesterdayLimitUpAvgReturn'
+      : null,
+    args.metrics.maxBoardHeight === null ? 'maxBoardHeight' : null,
+  ].filter((item): item is DragonHeadDecisionMetricKey => item !== null);
 
-  if (args.config.enabled && args.metrics.limitDownCount >= args.config.limitDownCount) {
-    reasons.push('两市跌停≥50家');
+  if (
+    args.config.enabled &&
+    args.metrics.limitDownCount !== null &&
+    args.metrics.limitDownCount >= args.config.limitDownCount
+  ) {
+    reasons.push(`两市跌停≥${args.config.limitDownCount}家`);
   }
 
   if (
     args.config.enabled &&
+    args.metrics.yesterdayLimitUpAvgReturn !== null &&
     args.metrics.yesterdayLimitUpAvgReturn <= args.config.yesterdayLimitUpAvgReturn
   ) {
-    reasons.push('昨日涨停今均幅≤-5%');
+    reasons.push(
+      `昨日涨停今均幅≤${args.config.yesterdayLimitUpAvgReturn}%`,
+    );
   }
 
-  if (args.config.enabled && args.metrics.maxBoardHeight <= args.config.maxBoardHeight) {
-    reasons.push('空间板高度≤3板');
+  if (
+    args.config.enabled &&
+    args.metrics.maxBoardHeight !== null &&
+    args.metrics.maxBoardHeight <= args.config.maxBoardHeight
+  ) {
+    reasons.push(`空间板高度≤${args.config.maxBoardHeight}板`);
   }
 
   return {
     triggered: args.config.enabled && reasons.length > 0,
     reasons,
     metrics: args.metrics,
+    evaluable: !args.config.enabled || missingMetrics.length === 0,
+    missingMetrics,
   };
 }
 
 function createCandidateFromInput(
   input: DragonHeadCandidateInput,
   strength: StrengthScoreResult,
-  newThemeLabel: string,
-  oldThemeLabel: string,
-  maxBoardHeight: number,
 ): DragonHeadCandidate {
-  const limitUpCount = input.limitUpCount ?? 0;
-
   return {
     stockCode: input.stockCode,
     stockName: input.stockName,
@@ -285,53 +416,16 @@ function createCandidateFromInput(
     boardChangePct: input.boardChangePct,
     limitUpCount: input.limitUpCount,
     signalTags: input.signalTags,
-    isNewThemeLeader: Boolean(input.sector && input.sector === newThemeLabel && limitUpCount <= 1),
-    isOldCoreLeader: Boolean(input.sector && input.sector === oldThemeLabel && limitUpCount >= 2),
-    isTopBoard: limitUpCount === maxBoardHeight && maxBoardHeight > 0,
+    isNewThemeLeader: false,
+    isOldCoreLeader: false,
+    isTopBoard: false,
     canAddToPool: strength.score >= 35,
-    reviewFlags: input.reviewFlags,
+    reviewFlags: [
+      ...input.reviewFlags,
+      '题材新旧与首板/连板身份数据不可用，不做龙头身份判定。',
+    ],
     strength,
   };
-}
-
-function pickThemeLabels(inputs: DragonHeadCandidateInput[]) {
-  const firstBoardCounts = new Map<string, number>();
-  const activeCounts = new Map<string, number>();
-
-  inputs.forEach((item) => {
-    if (item.sector) {
-      activeCounts.set(item.sector, (activeCounts.get(item.sector) ?? 0) + 1);
-    }
-
-    if (item.sector && (item.limitUpCount ?? 0) <= 1) {
-      firstBoardCounts.set(item.sector, (firstBoardCounts.get(item.sector) ?? 0) + 1);
-    }
-  });
-
-  const newThemeLabel =
-    [...firstBoardCounts.entries()].sort((left, right) => right[1] - left[1])[0]?.[0] ??
-    '未识别新题材';
-  const oldThemeLabel =
-    [...activeCounts.entries()]
-      .filter(([label]) => label !== newThemeLabel)
-      .sort((left, right) => right[1] - left[1])[0]?.[0] ?? '未识别老主线';
-
-  return {
-    newThemeLabel,
-    oldThemeLabel,
-  };
-}
-
-function averageStrengthBySector(items: DragonHeadCandidate[], sector: string) {
-  const matches = items.filter((item) => item.sector === sector);
-
-  if (matches.length === 0) {
-    return 0;
-  }
-
-  return roundNumber(
-    matches.reduce((total, item) => total + item.strength.score, 0) / matches.length,
-  );
 }
 
 async function buildLiveSnapshot(
@@ -339,11 +433,8 @@ async function buildLiveSnapshot(
 ): Promise<{ monitor: DragonHeadMonitorResponse; candidates: DragonHeadCandidatesResponse }> {
   const provider = createDragonHeadMarketProvider();
   const providerSnapshot = await provider.getSnapshot(config);
-  const { newThemeLabel, oldThemeLabel } = pickThemeLabels(providerSnapshot.candidates);
-  const maxBoardHeight = providerSnapshot.candidates.reduce(
-    (maxValue, item) => Math.max(maxValue, item.limitUpCount ?? 0),
-    0,
-  );
+  const newThemeLabel = '新题材数据不可用';
+  const oldThemeLabel = '老主线历史不可用';
 
   const candidateItems = providerSnapshot.candidates.map((item) => {
     const driveRatio =
@@ -373,32 +464,19 @@ async function buildLiveSnapshot(
       sourceStatus: providerSnapshot.sourceStatus,
     });
 
-    return createCandidateFromInput(item, strength, newThemeLabel, oldThemeLabel, maxBoardHeight);
+    return createCandidateFromInput(item, strength);
   }).sort((left, right) => right.strength.score - left.strength.score);
 
-  const newThemeAverageStrength = averageStrengthBySector(candidateItems, newThemeLabel);
-  const newThemeFirstBoardCount = candidateItems.filter(
-    (item) => item.sector === newThemeLabel && (item.limitUpCount ?? 0) <= 1,
-  ).length;
-  const oldLeader = candidateItems.find((item) => item.sector === oldThemeLabel) ?? candidateItems[0];
-  const topBoard = candidateItems.find((item) => item.isTopBoard) ?? candidateItems[0];
-  const oldLeaderStrength = oldLeader?.strength.score ?? 0;
-  const oldLeaderWeakDays =
-    oldLeaderStrength < config.thresholds.oldLeaderWeakThreshold ? 2 : 0;
-  const themeTurnoverGrowthPct = 0;
+  const newThemeAverageStrength = null;
+  const newThemeFirstBoardCount = null;
+  const oldLeaderStrength = null;
+  const oldLeaderWeakDays = null;
+  const themeTurnoverGrowthPct = null;
   const circuitBreaker = evaluateCircuitBreaker({
     metrics: {
-      limitDownCount: 0,
-      yesterdayLimitUpAvgReturn:
-        candidateItems.length > 0
-          ? roundNumber(
-              candidateItems.reduce(
-                (total, item) => total + (item.latestChangePct ?? 0),
-                0,
-              ) / candidateItems.length,
-            )
-          : 0,
-      maxBoardHeight,
+      limitDownCount: null,
+      yesterdayLimitUpAvgReturn: null,
+      maxBoardHeight: null,
     },
     config: config.circuitBreaker,
   });
@@ -407,20 +485,30 @@ async function buildLiveSnapshot(
     newThemeAverageStrength,
     oldLeaderStrength,
     oldLeaderWeakDays,
-    topBoardStrength: topBoard?.strength.score ?? 0,
+    topBoardStrength: null,
     themeTurnoverGrowthPct,
     thresholds: config.thresholds,
   });
   const allocation = positionAllocation({
     newStrength: newThemeAverageStrength,
     oldStrength: oldLeaderStrength,
-    topStrength: topBoard?.strength.score ?? 0,
+    topStrength: null,
+    thresholds: config.thresholds,
+    decisionDataAvailable:
+      circuitBreaker.evaluable === true && trendSwitch.evaluable === true,
     circuitBreakerTriggered: circuitBreaker.triggered,
   });
-  const aiAdviceEnabled = !circuitBreaker.triggered;
-  const summary = aiAdviceEnabled
-    ? '当前以日线代理和涨停样本生成候选列表，缺失盘口/资金流因子时会自动降级评分。'
-    : '灾难规避条件已触发，当前只保留观察列表，暂停 AI 入池建议。';
+  const decisionDataAvailable =
+    circuitBreaker.evaluable === true && trendSwitch.evaluable === true;
+  const aiAdviceEnabled =
+    decisionDataAvailable && !circuitBreaker.triggered && !allocation.forcedFlat;
+  const summary = circuitBreaker.triggered
+    ? '灾难规避条件已触发，当前只保留观察列表，暂停 AI 入池建议。'
+    : !decisionDataAvailable
+      ? '关键决策数据不足：连板高度、跌停家数、题材资金和老主线弱化历史不完整。候选仅供观察，不可执行 AI 入池或仓位建议。'
+      : allocation.forcedFlat
+        ? '关键数据已齐备，但强度未达用户配置阈值，当前维持观察。'
+        : '关键决策数据已齐备，当前仓位建议可用，仍需人工复核。';
 
   return {
     monitor: {
@@ -432,7 +520,7 @@ async function buildLiveSnapshot(
       circuitBreaker,
       newTheme: {
         label: newThemeLabel,
-        averageStrength: newThemeAverageStrength,
+        averageStrength: null,
         firstBoardCount: newThemeFirstBoardCount,
       },
       oldTheme: {
@@ -441,10 +529,11 @@ async function buildLiveSnapshot(
         weakDays: oldLeaderWeakDays,
       },
       topBoard: {
-        label: topBoard?.stockName ?? '暂无',
-        strength: topBoard?.strength.score ?? 0,
+        label: '连续板数据不可用',
+        strength: null,
       },
       sourceStatus: providerSnapshot.sourceStatus,
+      decisionMetricStatus: providerSnapshot.decisionMetricStatus,
       manualReviewChecklist: config.manual.manualReviewChecklist,
     },
     candidates: {
@@ -458,10 +547,16 @@ async function buildLiveSnapshot(
           : {
               ...item,
               canAddToPool: false,
-              reviewFlags: [...item.reviewFlags, '熔断生效，暂停 AI 入池建议'],
+              reviewFlags: [
+                ...item.reviewFlags,
+                circuitBreaker.triggered
+                  ? '熔断生效，暂停 AI 入池建议'
+                  : '关键决策数据不足，仅供观察，暂停 AI 入池建议',
+              ],
             },
       ),
       sourceStatus: providerSnapshot.sourceStatus,
+      decisionMetricStatus: providerSnapshot.decisionMetricStatus,
       manualReviewChecklist: config.manual.manualReviewChecklist,
     },
   };
@@ -470,8 +565,9 @@ async function buildLiveSnapshot(
 export async function getDragonHeadMonitor(
   request: DragonHeadMonitorRequest = {},
 ): Promise<DragonHeadMonitorResponse> {
-  if (request.mode && request.mode !== 'live') {
-    return getDemoDragonHeadMonitorResponse(request.mode);
+  const mode = parseDragonHeadMode(request.mode, { allowMock: true });
+  if (mode !== 'live') {
+    return getDemoDragonHeadMonitorResponse(mode);
   }
 
   const config = resolveDragonHeadSettings(request.dragonHeadConfigOverride);
@@ -483,8 +579,9 @@ export async function getDragonHeadMonitor(
 export async function getDragonHeadCandidates(
   request: DragonHeadCandidatesRequest = {},
 ): Promise<DragonHeadCandidatesResponse> {
-  if (request.mode && request.mode !== 'live') {
-    return getDemoDragonHeadCandidatesResponse(request.mode);
+  const mode = parseDragonHeadMode(request.mode, { allowMock: true });
+  if (mode !== 'live') {
+    return getDemoDragonHeadCandidatesResponse(mode);
   }
 
   const config = resolveDragonHeadSettings(request.dragonHeadConfigOverride);

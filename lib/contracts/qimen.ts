@@ -82,6 +82,8 @@ export type QimenDeepDiagnosisBasis = {
   stockCode: string;
   stockName: string;
   analysisTime: string;
+  chartBasis?: 'listing_time' | 'custom_time';
+  generatedAt?: string;
   yearGanzhi: string;
   monthGanzhi: string;
   dayGanzhi: string;
@@ -119,7 +121,7 @@ export type QimenDeepDiagnosisPalaceReading = {
 };
 
 export type QimenDeepDiagnosisOutlook = {
-  horizon: '明日' | '一周' | '一月' | '一季';
+  horizon: '短线结构' | '波段结构' | '中期结构' | '长期结构';
   trend: '偏多' | '震荡' | '偏空' | '观望';
   detail: string;
 };
@@ -130,6 +132,8 @@ export type QimenDeepDiagnosisReport = {
   action: QimenDeepDiagnosisAction;
   actionLabel: string;
   successProbability: number;
+  confidenceBasis?: 'heuristic_rule_score';
+  actionBasis?: 'structural_research_label';
   riskLevel: '低' | '中' | '高';
   firstImpression: string;
   globalPattern: {
@@ -602,15 +606,28 @@ export type QimenApiSuccessResponse = StockAnalysisSuccessResponse;
 
 export type QimenApiResponse = StockAnalysisSuccessResponse | ApiErrorResponse;
 
+export const MAX_BACKTEST_ITEMS = 20;
+
 export type BacktestRequestItem = {
   stock: MarketScreenStock;
-  patternSummary: MarketScreenPatternSummary;
+  /** Kept for backward compatibility; historical evaluation never consumes it. */
+  patternSummary?: MarketScreenPatternSummary;
 };
 
 export type BacktestRequest = {
   items: BacktestRequestItem[];
   lookbackDays?: number;
   strategyLabel?: string;
+  patternConfigOverride?: QimenPatternConfigOverride;
+  riskConfigOverride?: QimenRiskConfigOverride;
+};
+
+export type BacktestMethodology = {
+  signalTiming: string;
+  outcomeWindow: string;
+  returnPolicy: string;
+  benchmark: string;
+  caveats: string[];
 };
 
 export type BacktestApiSuccessResponse = BacktestRunResult & {
@@ -622,7 +639,11 @@ export type BacktestApiSuccessResponse = BacktestRunResult & {
   };
   strategyLabel: string;
   predictionRule: string;
+  methodology: BacktestMethodology;
   includedStocks: number;
+  requestedStocks: number;
+  acceptedStocks: number;
+  truncatedStocks: number;
   skippedStocks: string[];
 };
 

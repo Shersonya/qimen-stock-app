@@ -11,7 +11,7 @@ type DiagnosisCompareTableProps = {
 const SORT_OPTIONS = [
   { id: 'totalScore', label: '得分' },
   { id: 'rating', label: '评级' },
-  { id: 'successProbability', label: '成功率' },
+  { id: 'successProbability', label: '规则置信度' },
   { id: 'riskLevel', label: '风险' },
 ] as const;
 
@@ -92,8 +92,9 @@ export function DiagnosisCompareTable({
               <th>评级</th>
               <th>得分</th>
               <th>风险</th>
-              <th>建议</th>
-              <th>成功率</th>
+              <th>结构标签</th>
+              <th>规则置信度</th>
+              <th>语义口径</th>
             </tr>
           </thead>
           <tbody>
@@ -106,11 +107,20 @@ export function DiagnosisCompareTable({
                 <td>{item.riskLevel}{item.stale ? ' / 待刷新' : ''}</td>
                 <td>{item.actionLabel}</td>
                 <td>{item.successProbability}%</td>
+                <td>
+                  {item.actionBasis === 'structural_research_label' &&
+                  item.confidenceBasis === 'heuristic_rule_score'
+                    ? '结构标签 / 规则分'
+                    : '兼容旧数据'}
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+      <p className="mt-3 text-xs leading-6 text-[var(--text-muted)]">
+        兼容字段 action 与 successProbability 分别表示结构研究标签与启发式规则分，不是交易指令或收益概率。
+      </p>
     </section>
   );
 }

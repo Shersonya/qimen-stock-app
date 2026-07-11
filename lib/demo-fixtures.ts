@@ -1,6 +1,7 @@
 import type {
   BacktestApiSuccessResponse,
   MarketDashboardResponse,
+  MarketScreenResultItem,
   MarketScreenSuccessResponse,
   QimenApiSuccessResponse,
 } from '@/lib/contracts/qimen';
@@ -8,6 +9,7 @@ import type {
   DragonHeadCandidatesResponse,
   DragonHeadMode,
   DragonHeadMonitorResponse,
+  StrengthScoreResult,
 } from '@/lib/contracts/dragon-head';
 import type {
   ComparisonTableData,
@@ -16,465 +18,119 @@ import type {
   StockPool,
   TdxScanResponse,
 } from '@/lib/contracts/strategy';
+import generatedDemoQimenFixtures from '@/data/demo-qimen.generated.json';
+import { runBacktest, type BacktestSample } from '@/lib/backtest';
 
-const demoPatternAnalysis = {
-  totalScore: 25,
-  rating: 'A' as const,
-  energyLabel: '高强度(趋势共振)',
-  summary: '主力资金在利好驱动下入场，短期动能强劲。',
-  corePatternsLabel: '[A]青龙返首(坎1宫)',
-  bullishSignal: true,
-  predictedDirection: '涨' as const,
-  matchedPatternNames: ['青龙返首', '真诈格'],
-  hourPatternNames: ['青龙返首'],
-  counts: {
-    COMPOSITE: 1,
-    A: 1,
-    B: 0,
-    C: 0,
-  },
-  invalidPalaces: [
-    {
-      palaceId: 8,
-      palaceLabel: '艮8宫',
-      reasons: ['击刑'],
-      topEvilPatterns: [],
-    },
-  ],
-  palaceAnnotations: [
-    {
-      palaceIndex: 0,
-      palacePosition: 4,
-      palaceName: '巽',
-      tone: 'gold' as const,
-      isHourPalace: false,
-      isValueDoorPalace: false,
-      isShengDoorPalace: false,
-      patternNames: ['真诈格'],
-      patterns: [
-        {
-          name: '真诈格',
-          level: 'COMPOSITE' as const,
-          weight: 15,
-          meaning: '良好门势、三奇与太阴同宫，长线利好或价值重估信号更强。',
-          palaceId: 4,
-          palaceLabel: '巽4宫',
-        },
-      ],
-      invalidReasons: [],
-      topEvilPatterns: [],
-    },
-    {
-      palaceIndex: 7,
-      palacePosition: 1,
-      palaceName: '坎',
-      tone: 'gold' as const,
-      isHourPalace: true,
-      isValueDoorPalace: false,
-      isShengDoorPalace: false,
-      patternNames: ['青龙返首'],
-      patterns: [
-        {
-          name: '青龙返首',
-          level: 'A' as const,
-          weight: 10,
-          meaning: '主力资金在利好驱动下入场，短期动能强劲。',
-          palaceId: 1,
-          palaceLabel: '坎1宫',
-        },
-      ],
-      invalidReasons: [],
-      topEvilPatterns: [],
-    },
-    {
-      palaceIndex: 6,
-      palacePosition: 8,
-      palaceName: '艮',
-      tone: 'muted' as const,
-      isHourPalace: false,
-      isValueDoorPalace: false,
-      isShengDoorPalace: false,
-      patternNames: [],
-      patterns: [],
-      invalidReasons: ['击刑'],
-      topEvilPatterns: [],
-    },
-  ],
+type GeneratedDemoPayload = {
+  response: QimenApiSuccessResponse;
+  marketScreenItem: MarketScreenResultItem;
 };
 
-const demoDeepDiagnosis = {
-  basis: {
-    stockCode: '600519',
-    stockName: '贵州茅台',
-    analysisTime: '2001-08-27T01:30:00.000Z',
-    yearGanzhi: '辛巳',
-    monthGanzhi: '丙申',
-    dayGanzhi: '壬戌',
-    hourGanzhi: '乙巳',
-  },
-  coreConclusion: '此局生门对时干有承接，当前更偏向等待确认后试多。',
-  action: 'BUY' as const,
-  actionLabel: '强烈看涨 / 可考虑买入',
-  successProbability: 68,
-  riskLevel: '中' as const,
-  firstImpression: '全局不伏吟，日空子丑，时空寅卯，整体仍有转圜空间。',
-  globalPattern: {
-    isFuyin: false,
-    isFanyin: false,
-    isWubuyushi: false,
-    rikong: '子丑',
-    shikong: '寅卯',
-    summary: '盘面整体仍有转圜空间，关键看生门与时干宫是否继续同频。',
-  },
-  useShen: [
-    {
-      kind: 'dayStem' as const,
-      label: '日干',
-      value: '壬',
-      palacePosition: 9,
-      palaceName: '离',
-      direction: '正南',
-      summary: '日干壬落离9宫。',
-    },
-    {
-      kind: 'hourStem' as const,
-      label: '时干',
-      value: '乙',
-      palacePosition: 1,
-      palaceName: '坎',
-      direction: '正北',
-      summary: '时干乙落坎1宫。',
-    },
-    {
-      kind: 'shengDoor' as const,
-      label: '核心用神',
-      value: '生门',
-      palacePosition: 9,
-      palaceName: '离',
-      direction: '正南',
-      summary: '生门落离9宫。',
-    },
-    {
-      kind: 'valueDoor' as const,
-      label: '值使门',
-      value: '开门',
-      palacePosition: 3,
-      palaceName: '震',
-      direction: '正东',
-      summary: '值使门落震3宫。',
-    },
-  ],
-  palaceReadings: [
-    {
-      title: '时干宫',
-      role: '执行与进场',
-      palacePosition: 1,
-      palaceName: '坎',
-      skyGan: '乙',
-      groundGan: '乙',
-      star: '天冲星',
-      door: '死门',
-      god: '玄武',
-      emptyMarkers: ['日空'],
-      relationToDayStemPalace: '克我',
-      tianShi: '天冲主启动与短线冲力。',
-      diLi: '坎1宫属水，与离9宫形成强对冲，需要确认承接。',
-      renHe: '死门主停滞，入场不宜过急。',
-      shenZhu: '玄武多反复与暗盘动作。',
-      stemPattern: '乙乙比和，执行意愿强，但容易过度执着。',
-      summary: '时干宫先动后稳，宜等确认信号再放大仓位。',
-    },
-    {
-      title: '生门宫',
-      role: '利润与结果',
-      palacePosition: 9,
-      palaceName: '离',
-      skyGan: '壬',
-      groundGan: '丁',
-      star: '天柱星',
-      door: '生门',
-      god: '腾蛇',
-      emptyMarkers: [],
-      relationToDayStemPalace: '比和',
-      tianShi: '天柱主阻力与分歧。',
-      diLi: '离9宫属火，相对日干宫为比和。',
-      renHe: '生门主利润与增量。',
-      shenZhu: '腾蛇多虚实难辨。',
-      stemPattern: '壬丁相见，宜结合门星神综合判断。',
-      summary: '生门宫综合偏积极，是本次求财链条中的主承托位。',
-    },
-    {
-      title: '日干宫',
-      role: '主体与承压',
-      palacePosition: 9,
-      palaceName: '离',
-      skyGan: '壬',
-      groundGan: '丁',
-      star: '天柱星',
-      door: '生门',
-      god: '腾蛇',
-      emptyMarkers: [],
-      relationToDayStemPalace: '比和',
-      tianShi: '主体与利润宫同位，更容易聚焦单一主线。',
-      diLi: '离宫火势外显，波动中仍带主动性。',
-      renHe: '若能得到值使门呼应，趋势更容易延续。',
-      shenZhu: '腾蛇提醒要警惕追高后的情绪回摆。',
-      stemPattern: '壬丁交映，利观察真假突破。',
-      summary: '日干宫显示主体仍在主动区，但不宜忽略波动和追价风险。',
-    },
-  ],
-  decisionRationale: [
-    '生门宫与时干宫能形成承接，但时干宫仍带死门和玄武，确认信号比速度更重要。',
-    '值使门落震3宫，意味着节奏会先从消息或盘中异动开始释放。',
-  ],
-  outlooks: [
-    { horizon: '明日' as const, trend: '偏多' as const, detail: '先看时干宫表现和盘中承接。' },
-    { horizon: '一周' as const, trend: '震荡' as const, detail: '值使门附近更容易变盘，宜跟踪量价是否同步。' },
-    { horizon: '一月' as const, trend: '偏多' as const, detail: '若生门持续承托，月内结构偏强。' },
-    { horizon: '一季' as const, trend: '震荡' as const, detail: '节气转换后再验证是否能走成中期主升。' },
-  ],
-  keyTimingHints: ['重点关注子丑、寅卯填实时段。'],
-  actionGuide: ['等待时干宫确认后分批试仓。', '若盘中冲高回落明显，则优先保持观察。'],
-  note: '当前为演示样本，用于固定场景截图与交互验证。',
-};
+const generatedDemoPayloads = generatedDemoQimenFixtures.fixtures as unknown as Record<
+  '600519' | '000001',
+  GeneratedDemoPayload
+>;
 
-const demoQimenPayload: QimenApiSuccessResponse = {
-  stock: {
-    code: '600519',
-    name: '贵州茅台',
-    market: 'SH',
-    listingDate: '2001-08-27',
-    listingTime: '09:30',
-    timeSource: 'default',
-  },
-  qimen: {
-    yinYang: '阴',
-    ju: 2,
-    valueStar: '天心星',
-    valueDoor: '开门',
-    palaces: [
-      { index: 0, position: 4, name: '巽', star: '天芮星', door: '休门', god: '太阴' },
-      { index: 1, position: 9, name: '离', star: '天柱星', door: '生门', god: '腾蛇' },
-      { index: 2, position: 2, name: '坤', star: '天心星', door: '伤门', god: '值符' },
-      { index: 3, position: 3, name: '震', star: '天英星', door: '开门', god: '六合' },
-      { index: 4, position: 5, name: '中', star: '--', door: '--', god: '--' },
-      { index: 5, position: 7, name: '兑', star: '天蓬星', door: '杜门', god: '九天' },
-      { index: 6, position: 8, name: '艮', star: '天辅星', door: '惊门', god: '白虎' },
-      { index: 7, position: 1, name: '坎', star: '天冲星', door: '死门', god: '玄武' },
-      { index: 8, position: 6, name: '乾', star: '天任星', door: '景门', god: '九地' },
-    ],
-  },
-  plum: {
-    status: 'ready',
-    priceBasis: 'open',
-    priceValue: '1468.00',
-    upperNumber: 1468,
-    lowerNumber: 0,
-    movingLine: 4,
-    upperTrigram: '震',
-    lowerTrigram: '坤',
-    original: {
-      code: '震坤',
-      name: '雷地豫',
-      words: '利建侯行师。',
-      whiteWords: '《豫》卦利于封建诸侯和行军作战。',
-      picture: '雷出地奋，豫。',
-      whitePicture: '雷从地中奋起，是豫卦的卦象。',
-      stockSuggestion: '震荡后转强。',
-      yaoci: '初六：鸣豫，凶。',
-    },
-    mutual: {
-      code: '坎艮',
-      name: '水山蹇',
-      words: '利西南，不利东北。',
-      whiteWords: '《蹇》卦利于西南，不利于东北。',
-      picture: '山上有水，蹇。',
-      whitePicture: '山上有水，是蹇卦的卦象。',
-      stockSuggestion: '遇阻观望。',
-      yaoci: '六二：王臣蹇蹇。',
-    },
-    changed: {
-      code: '兑坤',
-      name: '泽地萃',
-      words: '亨，王假有庙。',
-      whiteWords: '《萃》卦亨通，君王来到宗庙。',
-      picture: '泽上于地，萃。',
-      whitePicture: '湖泽汇聚于地上，是萃卦的卦象。',
-      stockSuggestion: '量能聚集。',
-      yaoci: '九四：大吉，无咎。',
-    },
-  },
-  patternAnalysis: demoPatternAnalysis,
-  deepDiagnosis: demoDeepDiagnosis,
-};
-
-const demoAltQimenPayload: QimenApiSuccessResponse = {
-  ...demoQimenPayload,
-  stock: {
-    code: '000001',
-    name: '平安银行',
-    market: 'SZ',
-    listingDate: '1991-04-03',
-    listingTime: '09:30',
-    timeSource: 'default',
-  },
-  patternAnalysis: {
-    ...demoPatternAnalysis,
-    bullishSignal: false,
-    predictedDirection: '观望',
-  },
-  deepDiagnosis: {
-    ...demoDeepDiagnosis,
-    basis: {
-      ...demoDeepDiagnosis.basis,
-      stockCode: '000001',
-      stockName: '平安银行',
-    },
-    action: 'WATCH',
-    actionLabel: '观望',
-  },
-};
+const demoQimenPayload = generatedDemoPayloads['600519'].response;
+const demoAltQimenPayload = generatedDemoPayloads['000001'].response;
 
 const demoMarketScreenPayload: MarketScreenSuccessResponse = {
   total: 1,
   page: 1,
   pageSize: 50,
-  items: [
-    {
-      stock: {
-        code: '000001',
-        name: '平安银行',
-        market: 'SZ',
-        listingDate: '1991-04-03',
-        sector: '银行',
-      },
-      hourWindow: {
-        stem: '甲',
-        palaceName: '坎',
-        position: 1,
-        door: '开门',
-        star: '天冲星',
-        god: '玄武',
-      },
-      dayWindow: {
-        stem: '乙',
-        palaceName: '离',
-        position: 9,
-        door: '生门',
-        star: '天心星',
-        god: '六合',
-      },
-      monthWindow: {
-        stem: '丙',
-        palaceName: '兑',
-        position: 7,
-        door: '景门',
-        star: '天任星',
-        god: '九天',
-      },
-      patternSummary: {
-        totalScore: 36,
-        rating: 'S',
-        energyLabel: '顶级机会(资金驱动)',
-        summary: '主力资金在利好驱动下入场，短期动能强劲。',
-        corePatternsLabel: '[COMPOSITE]真诈格(离9宫)、[A]青龙返首(坎1宫)',
-        matchedPatternNames: ['真诈格', '青龙返首'],
-        hourPatternNames: ['青龙返首'],
-        counts: {
-          COMPOSITE: 1,
-          A: 1,
-          B: 0,
-          C: 0,
-        },
-        bullishSignal: true,
-        predictedDirection: '涨',
-        isEligible: true,
-        exclusionReason: null,
-        palacePositions: [1, 9],
-        matches: [
-          {
-            name: '青龙返首',
-            level: 'A',
-            weight: 10,
-            meaning: '主力资金在利好驱动下入场，短期动能强劲。',
-            palaceId: 1,
-            palaceLabel: '坎1宫',
-          },
-        ],
-        invalidPalaces: [],
-      },
-    },
-  ],
+  items: [generatedDemoPayloads['000001'].marketScreenItem],
 };
 
+const demoBacktestDates = [
+  '2026-03-02',
+  '2026-03-03',
+  '2026-03-04',
+  '2026-03-05',
+  '2026-03-06',
+  '2026-03-09',
+  '2026-03-10',
+  '2026-03-11',
+  '2026-03-12',
+  '2026-03-13',
+  '2026-03-16',
+] as const;
+const demoBacktestReturns = [
+  0.01,
+  0.02,
+  0.015,
+  0.005,
+  0.02,
+  0.01,
+  -0.01,
+  -0.02,
+  -0.005,
+  -0.005,
+] as const;
+const demoBacktestSignals = new Map<string, '涨' | '观望'>(
+  demoBacktestDates.slice(0, -1).map((date, index) => [
+    date,
+    index < 6 ? '涨' : '观望',
+  ]),
+);
+
+export function evaluateDemoBacktestSignal(
+  sample: Pick<BacktestSample, 'observedAt'>,
+) {
+  return {
+    direction: demoBacktestSignals.get(sample.observedAt ?? '') ?? '观望',
+    score: 0.72,
+    note: '演示历史时点独立信号。',
+  } as const;
+}
+
+const demoBacktestSamples: BacktestSample[] = demoBacktestReturns.map(
+  (actualReturn, index): BacktestSample => ({
+    sampleId: `demo-000001-${demoBacktestDates[index]}`,
+    stockId: '000001',
+    stockName: '平安银行',
+    strategyId: '当前筛选策略',
+    actualDirection: actualReturn > 0 ? '涨' : '跌',
+    observedAt: demoBacktestDates[index],
+    targetAt: demoBacktestDates[index + 1],
+    actualReturn,
+    context: {
+      signalAt: `${demoBacktestDates[index]}T09:30:00+08:00`,
+      outcome: '下一交易日收盘相对观察日收盘',
+    },
+  }),
+);
+const demoBacktestRun = runBacktest(
+  demoBacktestSamples,
+  evaluateDemoBacktestSignal,
+);
+
 const demoBacktestPayload: BacktestApiSuccessResponse = {
+  ...demoBacktestRun,
   generatedAt: '2026-03-18T10:00:00.000Z',
   lookbackDays: 60,
   range: {
-    from: '2026-01-01',
-    to: '2026-03-18',
+    from: demoBacktestRun.results[0]?.observedAt ?? demoBacktestDates[0],
+    to:
+      demoBacktestRun.results.at(-1)?.targetAt ??
+      demoBacktestDates.at(-1)!,
   },
   strategyLabel: '当前筛选策略',
-  predictionRule: '时干用神落生门或值符定义为涨，其余默认记为观望。',
+  predictionRule: '逐个历史交易日 09:30 独立起局，不复用当前页面预测。',
+  methodology: {
+    signalTiming: '观察交易日 09:30（Asia/Shanghai）。',
+    outcomeWindow: '下一交易日的已完成收盘相对观察日收盘。',
+    returnPolicy: '涨信号持有一日，跌/观望按现金。',
+    benchmark: '相同样本的全持有一日收益均值。',
+    caveats: [
+      '演示数据；未计手续费、滑点与成交可得性。',
+      '上海时间 15:30 前不纳入当日尚未确认完成的日线。',
+    ],
+  },
   includedStocks: 1,
+  requestedStocks: 1,
+  acceptedStocks: 1,
+  truncatedStocks: 0,
   skippedStocks: [],
-  summary: {
-    label: 'overall',
-    totalSamples: 10,
-    evaluatedSamples: 10,
-    hitSamples: 6,
-    missSamples: 4,
-    hitRate: 0.6,
-    predictedDirectionCounts: {
-      涨: 10,
-      跌: 0,
-      观望: 0,
-    },
-    actualDirectionCounts: {
-      涨: 6,
-      跌: 4,
-      观望: 0,
-    },
-  },
-  byStock: {
-    '000001': {
-      label: '000001 平安银行',
-      totalSamples: 10,
-      hitSamples: 6,
-      missSamples: 4,
-      hitRate: 0.6,
-      predictedDirectionCounts: {
-        涨: 10,
-        跌: 0,
-        观望: 0,
-      },
-      actualDirectionCounts: {
-        涨: 6,
-        跌: 4,
-        观望: 0,
-      },
-    },
-  },
-  byStrategy: {
-    当前筛选策略: {
-      label: '当前筛选策略',
-      totalSamples: 10,
-      hitSamples: 6,
-      missSamples: 4,
-      hitRate: 0.6,
-      predictedDirectionCounts: {
-        涨: 10,
-        跌: 0,
-        观望: 0,
-      },
-      actualDirectionCounts: {
-        涨: 6,
-        跌: 4,
-        观望: 0,
-      },
-    },
-  },
-  results: [],
 };
 
 const demoMarketDashboardPayload: MarketDashboardResponse = {
@@ -518,7 +174,7 @@ const demoMarketDashboardPayload: MarketDashboardResponse = {
       instruction: 'HOLD_NEW',
       newThemeFirstBoardCount: 3,
       newThemeAverageStrength: 86,
-      oldLeaderStrength: 78,
+      oldLeaderStrength: 86,
       oldLeaderWeakDays: 1,
       topBoardStrength: 92,
       themeTurnoverGrowthPct: 245,
@@ -538,6 +194,7 @@ const demoMarketDashboardPayload: MarketDashboardResponse = {
       oldCorePercent: 50,
       topBoardPercent: 20,
       forcedFlat: false,
+      dataComplete: true,
       reason: '新主线未达到 90 分，但老核心保持 85 分以上，维持老核心主仓。',
     },
     sourceStatus: [
@@ -577,7 +234,7 @@ const demoDragonHeadMonitorPayload: DragonHeadMonitorResponse = {
     instruction: 'HOLD_NEW',
     newThemeFirstBoardCount: 3,
     newThemeAverageStrength: 86,
-    oldLeaderStrength: 78,
+    oldLeaderStrength: 86,
     oldLeaderWeakDays: 1,
     topBoardStrength: 92,
     themeTurnoverGrowthPct: 245,
@@ -588,6 +245,7 @@ const demoDragonHeadMonitorPayload: DragonHeadMonitorResponse = {
     oldCorePercent: 50,
     topBoardPercent: 20,
     forcedFlat: false,
+    dataComplete: true,
     reason: '新主线未达到 90 分，但老核心强度仍在 85 以上，优先保留老核心主仓。',
   },
   circuitBreaker: {
@@ -606,7 +264,7 @@ const demoDragonHeadMonitorPayload: DragonHeadMonitorResponse = {
   },
   oldTheme: {
     label: '机器人',
-    leaderStrength: 78,
+    leaderStrength: 86,
     weakDays: 1,
   },
   topBoard: {
@@ -623,7 +281,20 @@ const demoDragonHeadMonitorPayload: DragonHeadMonitorResponse = {
   ],
 };
 
-const demoDragonHeadCandidatesPayload: DragonHeadCandidatesResponse = {
+function withCalculatedDemoStrengthScore(
+  strength: StrengthScoreResult,
+): StrengthScoreResult {
+  return {
+    ...strength,
+    score: Number(
+      strength.factorBreakdown
+        .reduce((total, factor) => total + factor.contribution, 0)
+        .toFixed(4),
+    ),
+  };
+}
+
+const rawDemoDragonHeadCandidatesPayload: DragonHeadCandidatesResponse = {
   asOf: '2026-03-21T10:18:00+08:00',
   total: 3,
   aiAdviceEnabled: true,
@@ -724,9 +395,87 @@ const demoDragonHeadCandidatesPayload: DragonHeadCandidatesResponse = {
   ],
 };
 
+const demoDragonHeadCandidatesPayload: DragonHeadCandidatesResponse = {
+  ...rawDemoDragonHeadCandidatesPayload,
+  items: rawDemoDragonHeadCandidatesPayload.items.map((item) => ({
+    ...item,
+    strength: withCalculatedDemoStrengthScore(item.strength),
+  })),
+};
+
+const demoUnavailableDecisionMetricStatus = [
+  { key: 'newThemeFirstBoardCount' as const, label: '新题材首板数', value: null, available: false, source: 'unavailable', degradedReason: '首板身份数据未接入。' },
+  { key: 'newThemeAverageStrength' as const, label: '新题材平均强度', value: null, available: false, source: 'unavailable', degradedReason: '新题材身份数据未接入。' },
+  { key: 'oldLeaderStrength' as const, label: '老主线龙头强度', value: null, available: false, source: 'unavailable', degradedReason: '老主线龙头身份数据未接入。' },
+  { key: 'oldLeaderWeakDays' as const, label: '老主线弱化天数', value: null, available: false, source: 'unavailable', degradedReason: '老主线历史数据未接入。' },
+  { key: 'topBoardStrength' as const, label: '空间板强度', value: null, available: false, source: 'unavailable', degradedReason: '连板高度数据未接入。' },
+  { key: 'themeTurnoverGrowthPct' as const, label: '题材成交额增速', value: null, available: false, source: 'unavailable', degradedReason: '题材资金流数据未接入。' },
+  { key: 'limitDownCount' as const, label: '跌停家数', value: null, available: false, source: 'unavailable', degradedReason: '全市场跌停统计未接入。' },
+  { key: 'yesterdayLimitUpAvgReturn' as const, label: '昨日涨停今均幅', value: null, available: false, source: 'unavailable', degradedReason: '昨日涨停股次日表现未接入。' },
+  { key: 'maxBoardHeight' as const, label: '市场最高连板', value: null, available: false, source: 'limit_up_30d_activity_only', degradedReason: '近 30 日累计涨停次数不等于连续板高度。' },
+];
+
 const demoDragonHeadDegradedMonitorPayload: DragonHeadMonitorResponse = {
   ...demoDragonHeadMonitorPayload,
-  summary: '当前仅拿到日线代理数据，10 分钟涨速、封单与题材资金流缺失，评分已降级。',
+  aiAdviceEnabled: false,
+  summary: '关键决策数据不足，候选仅供观察，不生成可执行入池或仓位建议。',
+  trendSwitch: {
+    ...demoDragonHeadMonitorPayload.trendSwitch,
+    instruction: 'UNAVAILABLE',
+    newThemeFirstBoardCount: null,
+    newThemeAverageStrength: null,
+    oldLeaderStrength: null,
+    oldLeaderWeakDays: null,
+    topBoardStrength: null,
+    themeTurnoverGrowthPct: null,
+    evaluable: false,
+    missingMetrics: [
+      'newThemeFirstBoardCount',
+      'newThemeAverageStrength',
+      'oldLeaderStrength',
+      'oldLeaderWeakDays',
+      'topBoardStrength',
+      'themeTurnoverGrowthPct',
+    ],
+    summary: '新旧主线与空间板关键指标不完整，不评估切换。',
+  },
+  positionAllocation: {
+    newLeaderPercent: 0,
+    oldCorePercent: 0,
+    topBoardPercent: 0,
+    forcedFlat: true,
+    dataComplete: false,
+    reason: '关键决策数据不完整，当前仅展示观察候选。',
+  },
+  circuitBreaker: {
+    triggered: false,
+    reasons: [],
+    evaluable: false,
+    missingMetrics: [
+      'limitDownCount',
+      'yesterdayLimitUpAvgReturn',
+      'maxBoardHeight',
+    ],
+    metrics: {
+      limitDownCount: null,
+      yesterdayLimitUpAvgReturn: null,
+      maxBoardHeight: null,
+    },
+  },
+  newTheme: {
+    label: '新题材数据不可用',
+    averageStrength: null,
+    firstBoardCount: null,
+  },
+  oldTheme: {
+    label: '老主线历史不可用',
+    leaderStrength: null,
+    weakDays: null,
+  },
+  topBoard: {
+    label: '连板数据不可用',
+    strength: null,
+  },
   sourceStatus: [
     {
       provider: 'intradayQuote',
@@ -757,35 +506,49 @@ const demoDragonHeadDegradedMonitorPayload: DragonHeadMonitorResponse = {
       degradedReason: '题材成交额增速尚未接入实时源。',
     },
   ],
+  decisionMetricStatus: demoUnavailableDecisionMetricStatus,
 };
 
 const demoDragonHeadDegradedCandidatesPayload: DragonHeadCandidatesResponse = {
   ...demoDragonHeadCandidatesPayload,
-  summary: '当前为降级评分，缺失因子会记 0 并下调 confidence。',
+  aiAdviceEnabled: false,
+  summary: '当前为降级评分，关键决策数据不足，所有候选仅供观察。',
   sourceStatus: demoDragonHeadDegradedMonitorPayload.sourceStatus,
-  items: demoDragonHeadCandidatesPayload.items.map((item, index) => ({
-    ...item,
-    reviewFlags: [...item.reviewFlags, '当前为降级评分'],
-    strength: {
-      ...item.strength,
-      score: index === 0 ? 41 : index === 1 ? 36.5 : 52,
-      confidence: 0.45,
-      sourceStatus: demoDragonHeadDegradedMonitorPayload.sourceStatus,
-      missingFactors: ['speed10m', 'sealRatio', 'breakoutFreq'],
-      factorBreakdown: item.strength.factorBreakdown.map((factor) =>
-        factor.key === 'volumeRatio' || factor.key === 'driveRatio'
-          ? { ...factor, proxy: true, note: '使用日线代理数据计算。' }
-          : {
-              ...factor,
-              rawValue: null,
-              normalized: 0,
-              contribution: 0,
-              available: false,
-              note: '实时数据缺失，当前按 0 分处理。',
-            },
-      ),
-    },
-  })),
+  decisionMetricStatus: demoUnavailableDecisionMetricStatus,
+  items: demoDragonHeadCandidatesPayload.items.map((item) => {
+    const factorBreakdown = item.strength.factorBreakdown.map((factor) =>
+      factor.key === 'volumeRatio' || factor.key === 'driveRatio'
+        ? { ...factor, proxy: true, note: '使用日线代理数据计算。' }
+        : {
+            ...factor,
+            rawValue: null,
+            normalized: 0,
+            contribution: 0,
+            available: false,
+            note: '实时数据缺失，当前按 0 分处理。',
+          },
+    );
+
+    return {
+      ...item,
+      isNewThemeLeader: false,
+      isOldCoreLeader: false,
+      isTopBoard: false,
+      canAddToPool: false,
+      reviewFlags: [
+        ...item.reviewFlags,
+        '当前为降级评分',
+        '关键决策数据不足，仅供观察，暂停 AI 入池建议',
+      ],
+      strength: withCalculatedDemoStrengthScore({
+        ...item.strength,
+        confidence: 0.45,
+        sourceStatus: demoDragonHeadDegradedMonitorPayload.sourceStatus,
+        missingFactors: ['speed10m', 'sealRatio', 'breakoutFreq'],
+        factorBreakdown,
+      }),
+    };
+  }),
 };
 
 const demoDragonHeadBreakerMonitorPayload: DragonHeadMonitorResponse = {
@@ -797,6 +560,7 @@ const demoDragonHeadBreakerMonitorPayload: DragonHeadMonitorResponse = {
     oldCorePercent: 0,
     topBoardPercent: 0,
     forcedFlat: true,
+    dataComplete: true,
     reason: '跌停家数、昨日涨停今均幅和空间板高度共同触发熔断。',
   },
   circuitBreaker: {
@@ -931,11 +695,13 @@ const demoBatchDiagnosisResults: PoolStockDiagnosis[] = [
     stockName: '宁德时代',
     diagnosisTime: '2026-03-21T10:08:00+08:00',
     rating: 'S',
-    totalScore: 92,
+    totalScore: 42,
     riskLevel: '低',
     action: 'BUY',
-    actionLabel: '强烈看涨 / 可考虑买入',
+    actionLabel: '结构偏多 / 需行情确认',
     successProbability: 85,
+    confidenceBasis: 'heuristic_rule_score',
+    actionBasis: 'structural_research_label',
     summary: '吉格与趋势共振，适合纳入核心观察序列。',
   },
   {
@@ -943,11 +709,13 @@ const demoBatchDiagnosisResults: PoolStockDiagnosis[] = [
     stockName: '比亚迪',
     diagnosisTime: '2026-03-21T10:11:00+08:00',
     rating: 'A',
-    totalScore: 81,
+    totalScore: 28,
     riskLevel: '中',
     action: 'WATCH',
-    actionLabel: '谨慎看多 / 逢低跟踪',
+    actionLabel: '中性观察 / 等待独立确认',
     successProbability: 72,
+    confidenceBasis: 'heuristic_rule_score',
+    actionBasis: 'structural_research_label',
     summary: '结构偏强，但更适合等待缩量回踩后的确认。',
   },
 ];
@@ -1013,6 +781,8 @@ const demoComparisonTableData: ComparisonTableData = {
     action: item.action,
     actionLabel: item.actionLabel,
     successProbability: item.successProbability,
+    confidenceBasis: item.confidenceBasis,
+    actionBasis: item.actionBasis,
     summary: item.summary,
     diagnosisTime: item.diagnosisTime,
     stale: false,
@@ -1096,10 +866,13 @@ export function getDemoDragonHeadCandidatesResponse(
 
   if (mode === 'mock_breaker') {
     return {
-      ...demoDragonHeadDegradedCandidatesPayload,
+      ...demoDragonHeadCandidatesPayload,
       aiAdviceEnabled: false,
       summary: '当前熔断生效，候选列表只展示观察样本，不建议入池。',
-      items: demoDragonHeadDegradedCandidatesPayload.items.map((item) => ({
+      sourceStatus: demoDragonHeadBreakerMonitorPayload.sourceStatus,
+      decisionMetricStatus:
+        demoDragonHeadBreakerMonitorPayload.decisionMetricStatus,
+      items: demoDragonHeadCandidatesPayload.items.map((item) => ({
         ...item,
         canAddToPool: false,
         reviewFlags: [...item.reviewFlags, '熔断生效，暂停 AI 入池建议'],

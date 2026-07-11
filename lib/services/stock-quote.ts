@@ -4,6 +4,7 @@ import {
 } from '@/lib/contracts/qimen';
 import { AppError } from '@/lib/errors';
 import { getEastMoneySecIdPrefix } from '@/lib/markets';
+import { fetchWithTimeout } from '@/lib/utils/fetch';
 
 const EASTMONEY_QUOTE_ENDPOINT =
   'https://push2.eastmoney.com/api/qt/stock/get';
@@ -43,7 +44,7 @@ export async function getStockOpenPrice(
   let response: Response;
 
   try {
-    response = await fetch(url, {
+    response = await fetchWithTimeout(url, {
       cache: 'no-store',
       headers: {
         accept: 'application/json,text/plain,*/*',

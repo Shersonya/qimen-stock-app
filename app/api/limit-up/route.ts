@@ -6,18 +6,15 @@ import type {
 } from '@/lib/contracts/strategy';
 import { toErrorResponse } from '@/lib/errors';
 import { filterLimitUpStocks } from '@/lib/services/limit-up';
+import { readGuardedJson } from '@/lib/utils/api-guard';
 
 export const runtime = 'nodejs';
 
 export async function POST(request: NextRequest) {
   try {
-    let payload: Partial<LimitUpFilterRequest> = {};
-
-    try {
-      payload = (await request.json()) as Partial<LimitUpFilterRequest>;
-    } catch {
-      payload = {};
-    }
+    const payload = await readGuardedJson<LimitUpFilterRequest>(request, {
+      rateLimit: { scope: 'limit-up', maxRequests: 10 },
+    });
 
     const result = await filterLimitUpStocks({
       lookbackDays: payload.lookbackDays,

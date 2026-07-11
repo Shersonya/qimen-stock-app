@@ -1,6 +1,7 @@
 /** @jest-environment node */
 
 import {
+  MAX_BATCH_DIAGNOSIS_STOCKS,
   batchDiagnose,
   generateComparisonTable,
   isDiagnosisStale,
@@ -41,7 +42,7 @@ describe('batch diagnosis service', () => {
     mockedEvaluateQimenAuspiciousPatterns.mockReturnValue({} as never);
     mockedBuildQimenPatternAnalysis.mockReturnValue({
       rating: 'A',
-      totalScore: 81,
+      totalScore: 28,
     } as never);
     mockedBuildDeepDiagnosisReport.mockReturnValue({
       riskLevel: '中',
@@ -75,6 +76,9 @@ describe('batch diagnosis service', () => {
     const results = await batchDiagnose(
       {
         stockCodes: ['000001', '600036'],
+        patternConfigOverride: {
+          thresholds: { S: 35 },
+        },
       },
       (progress) => {
         progressSnapshots.push(progress.completed);
@@ -87,6 +91,19 @@ describe('batch diagnosis service', () => {
     expect(results[1]?.stockCode).toBe('600036');
     expect(results[1]?.stockName).toBe('招商银行');
     expect(progressSnapshots).toEqual([0, 1, 1, 2]);
+    expect(mockedAnalyzeStockForMarketScreen).toHaveBeenCalledWith(
+      expect.objectContaining({ listingTime: '09:30' }),
+      expect.any(Date),
+      expect.anything(),
+    );
+    expect(mockedEvaluateQimenAuspiciousPatterns).toHaveBeenCalledWith(
+      expect.anything(),
+      { thresholds: { S: 35 } },
+    );
+    expect(results[0]).toMatchObject({
+      chartBasis: 'listing_time',
+      chartTime: expect.any(String),
+    });
   });
 
   it('builds comparison rows and marks stale diagnoses', () => {
@@ -96,7 +113,7 @@ describe('batch diagnosis service', () => {
         stockName: '平安银行',
         diagnosisTime: '2026-03-18T00:00:00.000Z',
         rating: 'A',
-        totalScore: 80,
+        totalScore: 28,
         riskLevel: '中',
         action: 'WATCH',
         actionLabel: '观察',
@@ -108,7 +125,7 @@ describe('batch diagnosis service', () => {
         stockName: '招商银行',
         diagnosisTime: new Date().toISOString(),
         rating: 'S',
-        totalScore: 92,
+        totalScore: 42,
         riskLevel: '低',
         action: 'BUY',
         actionLabel: '买入',
@@ -121,5 +138,18 @@ describe('batch diagnosis service', () => {
     expect(table.items[0]?.stockName).toBe('招商银行');
     expect(table.items[1]?.stale).toBe(true);
     expect(isDiagnosisStale('2026-03-18T00:00:00.000Z', new Date('2026-03-20T12:00:00.000Z'))).toBe(true);
+  });
+
+  it('rejects a request that could fan out to too many upstream lookups', async () => {
+    const stockCodes = Array.from(
+      { length: MAX_BATCH_DIAGNOSIS_STOCKS + 1 },
+      (_unused, index) => String(index + 1).padStart(6, '0'),
+    );
+
+    await expect(batchDiagnose({ stockCodes })).rejects.toMatchObject({
+      statusCode: 400,
+      message: `单次最多诊断 ${MAX_BATCH_DIAGNOSIS_STOCKS} 只股票。`,
+    });
+    expect(mockedGetStockListingInfo).not.toHaveBeenCalled();
   });
 });

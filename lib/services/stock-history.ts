@@ -12,6 +12,7 @@ import {
   getDateRangeLength,
   normalizeDateString,
 } from '@/lib/utils/date';
+import { fetchWithTimeout } from '@/lib/utils/fetch';
 
 const EASTMONEY_HISTORY_ENDPOINT =
   'https://push2his.eastmoney.com/api/qt/stock/kline/get';
@@ -312,7 +313,7 @@ async function fetchEastMoneyHistory(url: string) {
 
   for (let attempt = 1; attempt <= HISTORY_FETCH_RETRY_COUNT; attempt += 1) {
     try {
-      const response = await fetch(url, {
+      const response = await fetchWithTimeout(url, {
         cache: 'no-store',
         headers: {
           accept: 'application/json,text/plain,*/*',
@@ -365,7 +366,7 @@ async function fetchTencentHistory(
   try {
     const secid = `${getTencentMarketPrefix(market)}${stockCode}`;
     const url = `${TENCENT_HISTORY_ENDPOINT}?param=${secid},day,,,${TENCENT_HISTORY_MAX_COUNT},qfq`;
-    const response = await fetch(url, {
+    const response = await fetchWithTimeout(url, {
       cache: 'no-store',
       headers: {
         accept: 'application/json,text/plain,*/*',
@@ -417,7 +418,7 @@ async function fetchSinaHistory(
       `${SINA_HISTORY_ENDPOINT}/var%20_history=` +
       `/CN_MarketDataService.getKLineData?symbol=${getSinaSymbol(stockCode, market)}` +
       `&scale=240&ma=no&datalen=${datalen}`;
-    const response = await fetch(url, {
+    const response = await fetchWithTimeout(url, {
       cache: 'no-store',
       headers: {
         accept: '*/*',

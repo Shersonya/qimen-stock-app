@@ -72,14 +72,25 @@ describe('POST /api/dragon-head/monitor', () => {
     });
 
     const payload = {
-      mode: 'mock_complete' as const,
+      mode: 'live' as const,
     };
     const response = await POST(createRequest(payload));
     const body = await response.json();
 
     expect(response.status).toBe(200);
     expect(body.aiAdviceEnabled).toBe(true);
-    expect(mockedGetDragonHeadMonitor).toHaveBeenCalledWith(payload);
+    expect(mockedGetDragonHeadMonitor).toHaveBeenCalledWith(
+      expect.objectContaining(payload),
+    );
+  });
+
+  it('rejects mock fixtures on the public API boundary', async () => {
+    const response = await POST(createRequest({ mode: 'mock_complete' }));
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body.error.message).toContain('Demo');
+    expect(mockedGetDragonHeadMonitor).not.toHaveBeenCalled();
   });
 
   it('maps service errors into API responses', async () => {

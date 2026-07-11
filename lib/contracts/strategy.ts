@@ -2,6 +2,7 @@ import type {
   Market,
   QimenDeepDiagnosisAction,
   QimenDeepDiagnosisReport,
+  QimenPatternConfigOverride,
   QimenStockRating,
 } from '@/lib/contracts/qimen';
 import type {
@@ -11,6 +12,16 @@ import type {
   DragonHeadMonitorResponse,
 } from '@/lib/contracts/dragon-head';
 import type { TdxScanResult } from '@/lib/tdx/types';
+
+export const MAX_BATCH_DIAGNOSIS_STOCKS = 10;
+export const BATCH_DIAGNOSIS_RATE_LIMIT_REQUESTS = 12;
+export const BATCH_DIAGNOSIS_REQUEST_RESERVE = 2;
+export const MAX_BATCH_DIAGNOSIS_STOCKS_PER_RUN =
+  MAX_BATCH_DIAGNOSIS_STOCKS *
+  (BATCH_DIAGNOSIS_RATE_LIMIT_REQUESTS - BATCH_DIAGNOSIS_REQUEST_RESERVE);
+export const MAX_QIMEN_PATTERN_SCORE = 50;
+export const MAX_DIAGNOSIS_RULE_CONFIDENCE = 85;
+export const MAX_DRAGON_HEAD_STRENGTH_SCORE = 100;
 
 export type TdxScanRequest = {
   signalType: 'meiZhu' | 'meiYangYang' | 'both';
@@ -90,7 +101,11 @@ export type PoolStockDiagnosis = {
   action: QimenDeepDiagnosisAction;
   actionLabel: string;
   successProbability: number;
+  confidenceBasis?: 'heuristic_rule_score';
+  actionBasis?: 'structural_research_label';
   summary: string;
+  chartBasis?: 'listing_time';
+  chartTime?: string;
 };
 
 export type DragonHeadManualReviewStatus =
@@ -149,6 +164,7 @@ export type PoolSnapshot = {
 export type BatchDiagnosisRequest = {
   stockCodes: string[];
   poolId?: string;
+  patternConfigOverride?: QimenPatternConfigOverride;
 };
 
 export type BatchDiagnosisProgress = {
@@ -168,6 +184,8 @@ export type ComparisonTableRow = {
   action: QimenDeepDiagnosisAction;
   actionLabel: string;
   successProbability: number;
+  confidenceBasis?: 'heuristic_rule_score';
+  actionBasis?: 'structural_research_label';
   summary: string;
   diagnosisTime: string;
   stale: boolean;

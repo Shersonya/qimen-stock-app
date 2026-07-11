@@ -34,6 +34,19 @@ jest.mock('@/lib/client-api', () => ({
 
 const mockedRequestQimenAnalysis = jest.mocked(requestQimenAnalysis);
 
+function getDemoDiagnosisCase() {
+  const response = getDemoQimenResponse('600519');
+
+  if (!response.deepDiagnosis) {
+    throw new Error('Demo 诊断 fixture 必须包含深度诊断。');
+  }
+
+  return {
+    response,
+    diagnosis: response.deepDiagnosis,
+  };
+}
+
 function createDeferredPromise<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
@@ -68,6 +81,9 @@ describe('Diagnosis pages', () => {
 
   it('renders the five-step report, auxiliary view, and PDF export flow', async () => {
     const user = userEvent.setup();
+    const demo = getDemoDiagnosisCase();
+
+    mockedRequestQimenAnalysis.mockResolvedValueOnce(demo.response);
 
     mockPathname.mockReturnValue('/diagnosis/600519');
 
@@ -76,8 +92,13 @@ describe('Diagnosis pages', () => {
     expect(await screen.findByText('全局定调')).toBeInTheDocument();
     expect(screen.getByText('用神定位')).toBeInTheDocument();
     expect(screen.getByText('三宫深度解析')).toBeInTheDocument();
-    expect(screen.getByText('综合决策')).toBeInTheDocument();
+    expect(screen.getByText('结构研判')).toBeInTheDocument();
     expect(screen.getByText('最终建议')).toBeInTheDocument();
+    expect(
+      screen.getByText(`规则置信度 ${demo.diagnosis.successProbability}%`),
+    ).toBeInTheDocument();
+    expect(screen.getByText(`风险 ${demo.diagnosis.riskLevel}`)).toBeInTheDocument();
+    expect(screen.getByText(demo.diagnosis.note)).toBeInTheDocument();
 
     await user.click(screen.getByRole('tab', { name: '辅助视角' }));
 
@@ -115,6 +136,9 @@ describe('Diagnosis pages', () => {
 
   it('renders the mobile palace explorer on compact screens', async () => {
     const user = userEvent.setup();
+    const demo = getDemoDiagnosisCase();
+
+    mockedRequestQimenAnalysis.mockResolvedValueOnce(demo.response);
 
     setViewportWidth(375);
 
@@ -125,14 +149,55 @@ describe('Diagnosis pages', () => {
     expect(screen.getByTestId('diagnosis-mobile-detail-card')).toBeInTheDocument();
     expect(screen.queryByTestId('diagnosis-palace-grid')).not.toBeInTheDocument();
 
-    await user.click(screen.getAllByTestId('diagnosis-mobile-palace')[0]!);
+    const patternAnnotation = demo.response.patternAnalysis.palaceAnnotations.find(
+      (annotation) => annotation.patternNames.length > 0,
+    );
+
+    if (!patternAnnotation) {
+      throw new Error('Demo 诊断 fixture 至少需要一个吉格宫位。');
+    }
+
+    const patternPalaceIndex = demo.response.qimen.palaces.findIndex(
+      (palace) => palace.position === patternAnnotation.palacePosition,
+    );
+    const palaceCards = screen.getAllByTestId('diagnosis-mobile-palace');
+    const patternPalaceCard = palaceCards[patternPalaceIndex];
+
+    if (!patternPalaceCard) {
+      throw new Error('Demo 吉格宫位与移动端九宫卡片未对齐。');
+    }
+
+    await user.click(patternPalaceCard);
 
     const detailCard = screen.getByTestId('diagnosis-mobile-detail-card');
-    expect(within(detailCard).getByRole('button', { name: '真诈格' })).toBeInTheDocument();
+    expect(patternPalaceCard).toHaveAttribute('aria-pressed', 'true');
+    for (const patternName of patternAnnotation.patternNames) {
+      expect(within(detailCard).getByRole('button', { name: patternName })).toBeInTheDocument();
+    }
 
-    await user.click(screen.getAllByTestId('diagnosis-mobile-palace')[6]!);
+    const riskAnnotation = demo.response.patternAnalysis.palaceAnnotations.find(
+      (annotation) => annotation.invalidReasons.length > 0,
+    );
 
-    expect(screen.getByTestId('diagnosis-mobile-detail-card')).toHaveTextContent('失效: 击刑');
+    if (!riskAnnotation) {
+      throw new Error('Demo 诊断 fixture 至少需要一个风险宫位。');
+    }
+
+    const riskPalaceIndex = demo.response.qimen.palaces.findIndex(
+      (palace) => palace.position === riskAnnotation.palacePosition,
+    );
+    const riskPalaceCard = palaceCards[riskPalaceIndex];
+
+    if (!riskPalaceCard) {
+      throw new Error('Demo 风险宫位与移动端九宫卡片未对齐。');
+    }
+
+    await user.click(riskPalaceCard);
+
+    expect(riskPalaceCard).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('diagnosis-mobile-detail-card')).toHaveTextContent(
+      `失效: ${riskAnnotation.invalidReasons.join('/')}`,
+    );
   });
 
   it('shows estimated progress before the diagnosis request resolves', async () => {

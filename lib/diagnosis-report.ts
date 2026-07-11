@@ -67,7 +67,9 @@ export function createDiagnosisReportPrintHtml(
     </head>
     <body>
       <h1>${escapeHtml(result.stock.name)} (${escapeHtml(result.stock.code)}) 奇门深度诊断报告</h1>
-      <p>生成时间: ${escapeHtml(diagnosis.basis.analysisTime)}</p>
+      <p>命盘时刻: ${escapeHtml(diagnosis.basis.analysisTime)}</p>
+      <p>报告生成时间: ${escapeHtml(diagnosis.basis.generatedAt ?? diagnosis.basis.analysisTime)}</p>
+      <p>口径: ${diagnosis.basis.chartBasis === 'custom_time' ? '用户指定时刻盘' : '股票上市时刻命盘'}</p>
 
       <section>
         <h2>第一步：全局定调</h2>
@@ -86,8 +88,8 @@ export function createDiagnosisReportPrintHtml(
       </section>
 
       <section>
-        <h2>第四步：综合决策</h2>
-        <p>${escapeHtml(diagnosis.actionLabel)}，成功率 ${diagnosis.successProbability}% ，风险等级 ${escapeHtml(diagnosis.riskLevel)}。</p>
+        <h2>第四步：结构研判</h2>
+        <p>${escapeHtml(diagnosis.actionLabel)}，规则置信度 ${diagnosis.successProbability}% ，风险等级 ${escapeHtml(diagnosis.riskLevel)}。</p>
         <table>
           <thead>
             <tr><th>周期</th><th>趋势</th><th>要点</th></tr>
@@ -105,6 +107,7 @@ export function createDiagnosisReportPrintHtml(
         <ul>${diagnosis.keyTimingHints
           .map((item) => `<li>${escapeHtml(item)}</li>`)
           .join('')}</ul>
+        <p>${escapeHtml(diagnosis.note)}</p>
       </section>
     </body>
   </html>`;

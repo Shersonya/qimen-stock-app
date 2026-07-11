@@ -4,20 +4,32 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "prebuild": "node scripts/generate-deploy-probe.mjs",
+    "prebuild": "node scripts/generate-deploy-probe.mjs && tsx scripts/generate-reference-boards.ts && tsx scripts/generate-demo-qimen-fixtures.ts",
     "build": "next build",
     "start": "next start",
     "generate:references": "tsx scripts/generate-reference-boards.ts",
+    "generate:demo-fixtures": "tsx scripts/generate-demo-qimen-fixtures.ts",
+    "qimen:snapshot": "tsx scripts/print-qimen-snapshot.ts",
+    "generate:fallback-data": "tsx scripts/generate-fallback-data.ts",
+    "backtest:demo": "tsx scripts/backtest-demo.ts",
     "stocks:sync": "python3 scripts/sync-stock-search-data.py",
     "smoke:runtime": "tsx scripts/smoke-runtime.ts",
+    "smoke:production": "tsx scripts/smoke-production.ts",
     "lint": "eslint . --max-warnings=0",
     "test": "jest --runInBand",
+    "test:coverage": "jest --runInBand --coverage",
+    "verify": "npm run typecheck && npm run lint && npm run test:coverage && npm run build && npm run smoke:production",
     "typecheck": "tsc --noEmit"
   },
+  "engines": {
+    "node": ">=20.18.0 <25",
+    "npm": ">=10.8.0"
+  },
+  "packageManager": "npm@11.6.2",
   "dependencies": {
     "@yhjs/dunjia": "1.0.1",
     "lunar-typescript": "1.8.6",
-    "next": "16.1.6",
+    "next": "16.2.10",
     "react": "19.2.4",
     "react-dom": "19.2.4"
   },
@@ -31,12 +43,15 @@
     "@types/react-dom": "19.2.3",
     "autoprefixer": "10.4.21",
     "eslint": "9.39.4",
-    "eslint-config-next": "16.1.6",
+    "eslint-config-next": "16.2.10",
     "jest": "29.7.0",
     "jest-environment-jsdom": "29.7.0",
-    "postcss": "8.5.6",
+    "postcss": "8.5.10",
     "tailwindcss": "3.4.19",
-    "tsx": "4.21.0",
+    "tsx": "4.23.0",
     "typescript": "5.9.3"
+  },
+  "overrides": {
+    "postcss": "$postcss"
   }
 }

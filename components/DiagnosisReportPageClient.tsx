@@ -209,7 +209,7 @@ export function DiagnosisReportPageClient({
       {isLoading && !result ? (
         <div className="workbench-card">
           <EstimatedProgressNotice
-            description="正在起局并生成五步诊断报告，排盘、吉格分析和综合建议会在结果返回后一次性展开。"
+            description="正在起局并生成五步结构报告，排盘、吉格分析和规则研判会在结果返回后一次性展开。"
             expectedDurationMs={3000}
             expectedRangeLabel="1-4 秒"
             testId="diagnosis-progress"
@@ -227,10 +227,14 @@ export function DiagnosisReportPageClient({
                 {result.stock.name} ({result.stock.code})
               </h2>
               <p>
-                以上市时刻九宫盘为主盘，围绕全局定调、用神定位、三宫解析、综合决策和最终建议形成完整的五步报告。
+                以上市时刻九宫盘为主盘，围绕全局定调、用神定位、三宫解析和结构研判形成五步报告；它不是实时买卖信号。
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
+              <span className="mystic-chip">
+                上市命盘 {new Date(result.deepDiagnosis?.basis.analysisTime ?? result.stock.listingDate).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' })}
+              </span>
+              <span className="mystic-chip">启发式规则评分</span>
               {returnTargetPath ? (
                 <button
                   className="mystic-chip"
@@ -459,16 +463,16 @@ export function DiagnosisReportPageClient({
                 </div>
               </StepCard>
 
-              <StepCard index={4} title="综合决策">
+              <StepCard index={4} title="结构研判">
                 <div className="grid gap-4 xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
                   <article className="workbench-card workbench-subcard">
-                    <p className="mystic-section-label">买卖建议</p>
+                    <p className="mystic-section-label">命盘结构倾向</p>
                     <h4 className="mt-2 text-2xl font-semibold text-[var(--text-primary)]">
                       {result.deepDiagnosis?.actionLabel}
                     </h4>
                     <div className="mt-4 flex flex-wrap gap-2">
                       <span className="mystic-chip">
-                        成功率 {result.deepDiagnosis?.successProbability}%
+                        规则置信度 {result.deepDiagnosis?.successProbability}%
                       </span>
                       <span className="mystic-chip">
                         风险 {result.deepDiagnosis?.riskLevel}
@@ -482,7 +486,7 @@ export function DiagnosisReportPageClient({
                   </article>
 
                   <article className="workbench-card workbench-subcard">
-                    <p className="mystic-section-label">走势推演时间线</p>
+                    <p className="mystic-section-label">结构周期研判</p>
                     <div className="mt-4 space-y-4">
                       {result.deepDiagnosis?.outlooks.map((item, index) => (
                         <div className="workbench-timeline-row" key={`${item.horizon}-${index}`}>

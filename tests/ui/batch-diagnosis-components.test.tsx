@@ -60,7 +60,7 @@ describe('batch diagnosis components', () => {
               stockCode: '000001',
               stockName: '平安银行',
               rating: 'A',
-              totalScore: 81,
+              totalScore: 28,
               riskLevel: '中',
               action: 'WATCH',
               actionLabel: '观察',
@@ -73,7 +73,7 @@ describe('batch diagnosis components', () => {
               stockCode: '600036',
               stockName: '招商银行',
               rating: 'S',
-              totalScore: 92,
+              totalScore: 42,
               riskLevel: '低',
               action: 'BUY',
               actionLabel: '买入',
@@ -89,7 +89,7 @@ describe('batch diagnosis components', () => {
 
     expect(screen.getByTestId('diagnosis-compare-table')).toHaveTextContent('招商银行');
 
-    fireEvent.click(screen.getByRole('button', { name: '成功率' }));
+    fireEvent.click(screen.getByRole('button', { name: '规则置信度' }));
 
     expect(screen.getByTestId('diagnosis-compare-table')).toHaveTextContent('待刷新');
   });

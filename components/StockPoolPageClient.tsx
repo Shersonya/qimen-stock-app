@@ -7,18 +7,21 @@ import { BatchDiagnosisPanel } from '@/components/BatchDiagnosisPanel';
 import { DiagnosisCompareTable } from '@/components/DiagnosisCompareTable';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { PoolManagerPanel } from '@/components/PoolManagerPanel';
+import { useWorkspaceSettings } from '@/components/providers/WorkspaceSettingsProvider';
 import { useIsMobileViewport } from '@/components/useIsMobileViewport';
 import { requestBatchDiagnosis } from '@/lib/client-api';
 import { useToast } from '@/lib/hooks/use-toast';
 import type { ApiError } from '@/lib/contracts/qimen';
-import type {
-  BatchDiagnosisProgress,
-  ComparisonTableData,
-  DragonHeadManualReviewStatus,
-  PoolStockDiagnosis,
-  PoolSnapshot,
-  StockPool,
+import {
+  type BatchDiagnosisProgress,
+  type ComparisonTableData,
+  type DragonHeadManualReviewStatus,
+  type PoolStockDiagnosis,
+  type PoolSnapshot,
+  type StockPool,
+  MAX_BATCH_DIAGNOSIS_STOCKS_PER_RUN,
 } from '@/lib/contracts/strategy';
+import { planBatchDiagnosisRequests } from '@/lib/batch-diagnosis-plan';
 import { getDemoStockPools } from '@/lib/demo-fixtures';
 import { isDiagnosisStale } from '@/lib/services/batch-diagnosis';
 import {
@@ -74,6 +77,7 @@ function formatDateLabel(value?: string) {
   }
 
   return new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai',
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
@@ -99,6 +103,8 @@ function createComparisonTableData(pool: StockPool | null): ComparisonTableData 
       action: stock.diagnosisResult.action,
       actionLabel: stock.diagnosisResult.actionLabel,
       successProbability: stock.diagnosisResult.successProbability,
+      confidenceBasis: stock.diagnosisResult.confidenceBasis,
+      actionBasis: stock.diagnosisResult.actionBasis,
       summary: stock.diagnosisResult.summary,
       diagnosisTime: stock.diagnosisResult.diagnosisTime,
       stale: isDiagnosisStale(stock.diagnosisResult.diagnosisTime),
@@ -137,6 +143,7 @@ export function StockPoolPageClient({
   demoMode = false,
 }: StockPoolPageClientProps) {
   const pathname = usePathname();
+  const { patternConfigOverride } = useWorkspaceSettings();
   const [pools, setPools] = useState<StockPool[]>([]);
   const [activePool, setActivePoolState] = useState<StockPool | null>(null);
   const [snapshots, setSnapshots] = useState<PoolSnapshot[]>([]);
@@ -390,7 +397,8 @@ export function StockPoolPageClient({
       return;
     }
 
-    const uniqueStockCodes = Array.from(new Set(stockCodes));
+    const diagnosisPlan = planBatchDiagnosisRequests(stockCodes);
+    const uniqueStockCodes = diagnosisPlan.acceptedStockCodes;
     const nextResults: PoolStockDiagnosis[] = [];
     let failedCount = 0;
 
@@ -403,38 +411,39 @@ export function StockPoolPageClient({
       results: [],
     });
 
-    for (const [index, stockCode] of uniqueStockCodes.entries()) {
+    let offset = 0;
+    for (const stockCodeBatch of diagnosisPlan.batches) {
       setProgress({
         total: uniqueStockCodes.length,
-        completed: index,
+        completed: offset,
         failed: failedCount,
-        currentStock: stockCode,
+        currentStock: stockCodeBatch[0],
         results: [...nextResults],
       });
 
       try {
         const response = await requestBatchDiagnosis({
-          stockCodes: [stockCode],
+          stockCodes: stockCodeBatch,
           poolId: activePool.id,
+          patternConfigOverride,
         });
-        const result = response[0];
-
-        if (result) {
-          nextResults.push(result);
-        } else {
-          failedCount += 1;
-        }
+        nextResults.push(...response);
+        failedCount += stockCodeBatch.length - response.length;
       } catch {
-        failedCount += 1;
+        failedCount += stockCodeBatch.length;
       }
 
       setProgress({
         total: uniqueStockCodes.length,
-        completed: index + 1,
+        completed: Math.min(
+          offset + stockCodeBatch.length,
+          uniqueStockCodes.length,
+        ),
         failed: failedCount,
-        currentStock: stockCode,
+        currentStock: stockCodeBatch.at(-1),
         results: [...nextResults],
       });
+      offset += stockCodeBatch.length;
     }
 
     if (nextResults.length > 0) {
@@ -450,14 +459,20 @@ export function StockPoolPageClient({
       syncPoolState();
     }
 
-    if (failedCount > 0) {
+    if (failedCount > 0 || diagnosisPlan.overflowCount > 0) {
+      const failureMessage = failedCount > 0
+        ? `有 ${failedCount} 只股票诊断失败，已保留成功结果。`
+        : '';
+      const overflowMessage = diagnosisPlan.overflowCount > 0
+        ? `单次页面运行最多处理 ${MAX_BATCH_DIAGNOSIS_STOCKS_PER_RUN} 只，另有 ${diagnosisPlan.overflowCount} 只未执行。`
+        : '';
       setDiagnosisError({
         code: 'API_ERROR',
-        message: `有 ${failedCount} 只股票诊断失败，已保留成功结果。`,
+        message: [failureMessage, overflowMessage].filter(Boolean).join(' '),
       });
     }
 
-    showToast(`批量诊断完成：成功 ${nextResults.length} / ${uniqueStockCodes.length}。`);
+    showToast(`批量诊断完成：成功 ${nextResults.length} / ${diagnosisPlan.requestedCount}。`);
     setIsRunningDiagnosis(false);
   }
 
@@ -606,7 +621,7 @@ export function StockPoolPageClient({
                     等待批量诊断结果
                   </h3>
                   <p className="mt-3 text-sm text-[var(--text-secondary)]">
-                    先勾选股票并执行诊断，排序对比表会在这里展示得分、风险和成功率。
+                    先勾选股票并执行诊断，排序对比表会在这里展示得分、风险和规则置信度。
                   </p>
                 </section>
               )}
@@ -775,7 +790,7 @@ export function StockPoolPageClient({
                     等待批量诊断结果
                   </h3>
                   <p className="mt-3 text-sm text-[var(--text-secondary)]">
-                    先勾选股票并执行诊断，排序对比表会在这里展示得分、风险和成功率。
+                    先勾选股票并执行诊断，排序对比表会在这里展示得分、风险和规则置信度。
                   </p>
                 </section>
               )}

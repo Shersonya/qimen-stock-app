@@ -12,6 +12,7 @@ import {
   getSupportedMarketFromStockCode,
 } from '@/lib/markets';
 import { getStockDailyHistory } from '@/lib/services/stock-history';
+import { fetchWithTimeout } from '@/lib/utils/fetch';
 
 const EASTMONEY_SURVEY_ENDPOINT =
   'https://emweb.securities.eastmoney.com/PC_HSF10/CompanySurvey/CompanySurveyAjax?code=';
@@ -157,7 +158,7 @@ async function fetchSurvey(stockCode: string): Promise<EastMoneyResponse | null>
   let response: Response;
 
   try {
-    response = await fetch(url, {
+    response = await fetchWithTimeout(url, {
       cache: 'no-store',
       headers: {
         accept: 'application/json,text/plain,*/*',
@@ -199,7 +200,7 @@ async function fetchSearchSuggestion(
   let response: Response;
 
   try {
-    response = await fetch(url, {
+    response = await fetchWithTimeout(url, {
       cache: 'no-store',
       headers: {
         accept: 'application/json,text/plain,*/*',

@@ -1,7 +1,10 @@
 'use client';
 
 import type { ApiError } from '@/lib/contracts/qimen';
-import type { BatchDiagnosisProgress } from '@/lib/contracts/strategy';
+import {
+  MAX_BATCH_DIAGNOSIS_STOCKS,
+  type BatchDiagnosisProgress,
+} from '@/lib/contracts/strategy';
 import { ErrorNotice } from '@/components/ErrorNotice';
 
 type BatchDiagnosisPanelProps = {
@@ -39,7 +42,7 @@ export function BatchDiagnosisPanel({
             串行执行奇门诊断
           </h3>
           <p className="mt-2 text-sm text-[var(--text-secondary)]">
-            为了避免上游数据源限流，这里固定按单只股票顺序执行。
+            每个请求最多提交 {MAX_BATCH_DIAGNOSIS_STOCKS} 只股票，服务端内部仍按单只股票顺序查询，避免瞬时冲击上游数据源。
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

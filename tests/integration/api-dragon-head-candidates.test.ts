@@ -22,7 +22,7 @@ describe('POST /api/dragon-head/candidates', () => {
     mockedGetDragonHeadCandidates.mockReset();
   });
 
-  it('returns candidate payloads and forwards mock mode', async () => {
+  it('returns candidate payloads and forwards live mode', async () => {
     mockedGetDragonHeadCandidates.mockResolvedValueOnce({
       asOf: '2026-03-21T10:18:00+08:00',
       total: 1,
@@ -58,14 +58,25 @@ describe('POST /api/dragon-head/candidates', () => {
     });
 
     const payload = {
-      mode: 'mock_degraded' as const,
+      mode: 'live' as const,
     };
     const response = await POST(createRequest(payload));
     const body = await response.json();
 
     expect(response.status).toBe(200);
     expect(body.total).toBe(1);
-    expect(mockedGetDragonHeadCandidates).toHaveBeenCalledWith(payload);
+    expect(mockedGetDragonHeadCandidates).toHaveBeenCalledWith(
+      expect.objectContaining(payload),
+    );
+  });
+
+  it('rejects mock fixtures on the public API boundary', async () => {
+    const response = await POST(createRequest({ mode: 'mock_degraded' }));
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body.error.message).toContain('Demo');
+    expect(mockedGetDragonHeadCandidates).not.toHaveBeenCalled();
   });
 
   it('maps service errors into API responses', async () => {

@@ -587,7 +587,7 @@ export function ScreenPageClient({ autostart = false }: PageProps) {
                       {item.patternSummary?.rating ?? 'C'}级 · {item.patternSummary?.totalScore ?? 0} 分
                     </span>
                     <span className="mystic-chip">
-                      预测 {item.patternSummary?.predictedDirection ?? '观望'}
+                      规则方向 {item.patternSummary?.predictedDirection ?? '观望'}
                     </span>
                     {item.patternSummary?.matchedPatternNames.slice(0, 2).map((name) => (
                       <span className="mystic-chip" key={`${item.stock.code}-${name}`}>
@@ -775,7 +775,16 @@ export function ScreenPageClient({ autostart = false }: PageProps) {
     <details className="workbench-card">
       <summary className="workbench-details-summary">策略验证</summary>
       <div className="mt-5">
-        <MarketReportPanel filters={apiFilters} items={result.items} />
+        <MarketReportPanel
+          filters={apiFilters}
+          items={result.items}
+          patternConfigOverride={patternConfigOverride}
+          riskConfigOverride={{
+            ...riskConfigOverride,
+            excludeInvalidCorePalaces,
+            excludeTopEvilPatterns,
+          }}
+        />
       </div>
     </details>
   ) : null;

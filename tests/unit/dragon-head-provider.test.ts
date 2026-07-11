@@ -94,5 +94,37 @@ describe('dragon-head provider integration', () => {
       provider: 'intradayQuote',
       source: 'tdx_daily_proxy+eastmoney_minute',
     });
+    expect(result.aiAdviceEnabled).toBe(false);
+    expect(candidate.canAddToPool).toBe(false);
+    expect(candidate.isTopBoard).toBe(false);
+    expect(result.decisionMetricStatus).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          key: 'maxBoardHeight',
+          value: null,
+          available: false,
+        }),
+        expect.objectContaining({
+          key: 'oldLeaderWeakDays',
+          value: null,
+          available: false,
+        }),
+        expect.objectContaining({
+          key: 'newThemeAverageStrength',
+          value: null,
+          available: false,
+        }),
+        expect.objectContaining({
+          key: 'oldLeaderStrength',
+          value: null,
+          available: false,
+        }),
+        expect.objectContaining({
+          key: 'themeTurnoverGrowthPct',
+          value: null,
+          available: false,
+        }),
+      ]),
+    );
   });
 });

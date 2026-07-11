@@ -91,6 +91,55 @@ describe('backtest core', () => {
     });
   });
 
+  it('reports long-or-cash returns against the same-sample long benchmark', () => {
+    const samples: BacktestSample[] = [
+      {
+        sampleId: 'up-signal',
+        stockId: '000001',
+        stockName: '平安银行',
+        strategyId: 'historical-signal',
+        actualDirection: '涨',
+        actualReturn: 0.1,
+      },
+      {
+        sampleId: 'cash-signal',
+        stockId: '000001',
+        stockName: '平安银行',
+        strategyId: 'historical-signal',
+        actualDirection: '跌',
+        actualReturn: -0.04,
+      },
+    ];
+
+    const result = runBacktest(samples, (sample) =>
+      sample.sampleId === 'up-signal' ? '涨' : '观望',
+    );
+
+    expect(result.results).toEqual([
+      expect.objectContaining({
+        sampleId: 'up-signal',
+        strategyReturn: 0.1,
+        benchmarkReturn: 0.1,
+        excessReturn: 0,
+      }),
+      expect.objectContaining({
+        sampleId: 'cash-signal',
+        strategyReturn: 0,
+        benchmarkReturn: -0.04,
+        excessReturn: 0.04,
+      }),
+    ]);
+    expect(result.summary.returnStats).toEqual({
+      evaluatedReturnSamples: 2,
+      averageStrategyReturn: 0.05,
+      averageBenchmarkReturn: 0.03,
+      averageExcessReturn: 0.02,
+      positiveStrategySamples: 1,
+      negativeStrategySamples: 0,
+      flatStrategySamples: 1,
+    });
+  });
+
   it('returns zeroed summaries for empty input', () => {
     const result = runBacktest([], createBacktestDemoEvaluator());
 
@@ -115,6 +164,10 @@ describe('backtest core', () => {
 
     expect(result.summary.totalSamples).toBe(3);
     expect(result.summary.hitSamples).toBe(2);
+    expect(result.summary.returnStats.evaluatedReturnSamples).toBe(3);
+    expect(result.summary.returnStats.averageStrategyReturn).toBeCloseTo(
+      0.0033333333,
+    );
     expect(result.byStrategy['strategy-momentum']?.totalSamples).toBe(2);
   });
 });

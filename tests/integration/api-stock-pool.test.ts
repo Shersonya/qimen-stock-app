@@ -1,160 +1,22 @@
 /** @jest-environment node */
 
-import type { NextRequest } from 'next/server';
+import { NextRequest } from 'next/server';
 
 import { POST } from '@/app/api/stock-pool/route';
-import { resetPoolStorageForTests } from '@/lib/storage/pool-storage';
 
 function createRequest(body: unknown) {
-  return {
-    json: async () => body,
-  } as NextRequest;
+  return new NextRequest('http://localhost:3000/api/stock-pool', {
+    method: 'POST',
+    body: JSON.stringify(body),
+    headers: { 'content-type': 'application/json' },
+  });
 }
 
 describe('POST /api/stock-pool', () => {
-  beforeEach(() => {
-    resetPoolStorageForTests();
-  });
-
-  it('creates, reads, mutates, snapshots, and deletes pools through the API', async () => {
-    const createResponse = await POST(
-      createRequest({
-        action: 'create',
-        name: ' 核心池 ',
-        stocks: [
-          {
-            stockCode: ' 300750 ',
-            stockName: '宁德时代',
-            market: 'SH',
-            addReason: 'tdx_signal',
-            addDate: '2026-03-20',
-            tdxSignalType: 'meiYangYang',
-          },
-        ],
-      }),
-    );
-    const created = await createResponse.json();
-
-    expect(createResponse.status).toBe(200);
-    expect(created.action).toBe('create');
-    expect(created.pool).toMatchObject({
-      name: '核心池',
-      stocks: [
-        {
-          stockCode: '300750',
-          stockName: '宁德时代',
-          market: 'CYB',
-          addReason: 'tdx_signal',
-        },
-      ],
-    });
-
-    const createdPoolId = created.pool.id as string;
-
-    const listResponse = await POST(createRequest({ action: 'list' }));
-    const listed = await listResponse.json();
-
-    expect(listed).toMatchObject({
-      action: 'list',
-      activePoolId: createdPoolId,
-    });
-    expect(listed.pools).toHaveLength(1);
-
-    const addResponse = await POST(
-      createRequest({
-        action: 'add',
-        poolId: createdPoolId,
-        stocks: [
-          {
-            stockCode: '000625',
-            stockName: ' 长安汽车 ',
-            market: 'SZ',
-            addReason: 'manual',
-            addDate: '2026-03-21',
-          },
-        ],
-      }),
-    );
-    const added = await addResponse.json();
-
-    expect(added.action).toBe('add');
-    expect(added.pool.stocks.map((item: { stockCode: string }) => item.stockCode)).toEqual([
-      '300750',
-      '000625',
-    ]);
-
-    const getResponse = await POST(
-      createRequest({
-        action: 'get',
-        poolId: createdPoolId,
-      }),
-    );
-    const fetched = await getResponse.json();
-
-    expect(fetched).toMatchObject({
-      action: 'get',
-      pool: {
-        id: createdPoolId,
-        stocks: [
-          expect.objectContaining({ stockCode: '300750' }),
-          expect.objectContaining({ stockCode: '000625', stockName: '长安汽车' }),
-        ],
-      },
-    });
-
-    const removeResponse = await POST(
-      createRequest({
-        action: 'remove',
-        poolId: createdPoolId,
-        stockCodes: ['300750'],
-        reason: 'stop_loss',
-      }),
-    );
-    const removed = await removeResponse.json();
-
-    expect(removed.action).toBe('remove');
-    expect(removed.pool.stocks.map((item: { stockCode: string }) => item.stockCode)).toEqual([
-      '000625',
-    ]);
-    expect(removed.pool.removedStocks[0]).toMatchObject({
-      stockCode: '300750',
-      removeReason: 'stop_loss',
-    });
-
-    const snapshotResponse = await POST(
-      createRequest({
-        action: 'snapshot',
-        poolId: createdPoolId,
-      }),
-    );
-    const snapshot = await snapshotResponse.json();
-
-    expect(snapshot.action).toBe('snapshot');
-    expect(snapshot.snapshot).toMatchObject({
-      poolId: createdPoolId,
-      stockCount: 1,
-    });
-
-    const deleteResponse = await POST(
-      createRequest({
-        action: 'delete',
-        poolId: createdPoolId,
-      }),
-    );
-    const deleted = await deleteResponse.json();
-
-    expect(deleteResponse.status).toBe(200);
-    expect(deleted).toMatchObject({
-      action: 'delete',
-      deleted: true,
-      activePoolId: null,
-    });
-  });
-
-  it('imports pools and returns the normalized stored payload', async () => {
+  it('normalizes imported pools without creating server-side state', async () => {
     const response = await POST(
       createRequest({
-        action: 'import',
+        action: 'validate-pool',
         json: JSON.stringify({
           id: 'pool_imported',
           name: ' 导入池 ',
@@ -164,7 +26,7 @@ describe('POST /api/stock-pool', () => {
             {
               stockCode: '000625',
               stockName: ' 长安汽车 ',
-              market: 'SZ',
+              market: 'SH',
               addReason: 'limit_up',
               addDate: '2026-03-19',
             },
@@ -176,7 +38,8 @@ describe('POST /api/stock-pool', () => {
 
     expect(response.status).toBe(200);
     expect(body).toMatchObject({
-      action: 'import',
+      action: 'validate-pool',
+      persistence: 'browser_local_storage',
       pool: {
         id: 'pool_imported',
         name: '导入池',
@@ -186,12 +49,158 @@ describe('POST /api/stock-pool', () => {
             stockName: '长安汽车',
             market: 'SZ',
             addReason: 'limit_up',
-            addDate: '2026-03-19',
           },
         ],
       },
-      activePoolId: 'pool_imported',
     });
+  });
+
+  it('normalizes stock arrays as a stateless validation service', async () => {
+    const response = await POST(
+      createRequest({
+        action: 'normalize-stocks',
+        stocks: [
+          {
+            stockCode: '300750',
+            stockName: '宁德时代',
+            market: 'SH',
+            addReason: 'manual',
+            addDate: '2026-03-21',
+          },
+          { stockCode: 'invalid' },
+        ],
+      }),
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.stocks).toEqual([
+      expect.objectContaining({ stockCode: '300750', market: 'CYB' }),
+    ]);
+  });
+
+  it('drops out-of-range imported analysis while preserving valid boundary values', async () => {
+    const diagnosisBase = {
+      diagnosisTime: '2026-03-21T10:00:00.000Z',
+      rating: 'S',
+      riskLevel: '低',
+      action: 'WATCH',
+      actionLabel: '结构观察',
+      summary: '仅用于边界测试',
+    };
+    const reviewBase = {
+      missingFactors: [],
+      reviewFlags: [],
+      manualStatus: 'pending',
+    };
+    const response = await POST(
+      createRequest({
+        action: 'normalize-stocks',
+        stocks: [
+          {
+            stockCode: '000001',
+            stockName: '非法边界',
+            addDate: '2026-03-21',
+            diagnosisResult: {
+              ...diagnosisBase,
+              totalScore: 999,
+              successProbability: 999,
+            },
+            dragonHeadReview: {
+              ...reviewBase,
+              strengthScore: 999,
+              confidence: 999,
+            },
+          },
+          {
+            stockCode: '600519',
+            stockName: '合法边界',
+            addDate: '2026-03-21',
+            diagnosisResult: {
+              ...diagnosisBase,
+              totalScore: 50,
+              successProbability: 85,
+            },
+            dragonHeadReview: {
+              ...reviewBase,
+              strengthScore: 100,
+              confidence: 1,
+            },
+          },
+        ],
+      }),
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.stocks[0]).not.toHaveProperty('diagnosisResult');
+    expect(body.stocks[0]).not.toHaveProperty('dragonHeadReview');
+    expect(body.stocks[1]).toMatchObject({
+      diagnosisResult: { totalScore: 50, successProbability: 85 },
+      dragonHeadReview: { strengthScore: 100, confidence: 1 },
+    });
+  });
+
+  it('keeps the legacy import alias stateless while returning normalized data', async () => {
+    const response = await POST(createRequest({
+      action: 'import',
+      pool: {
+        id: 'pool_alias',
+        name: '别名导入池',
+        createdAt: '2026-03-19T08:00:00.000Z',
+        updatedAt: '2026-03-19T08:30:00.000Z',
+        stocks: [],
+      },
+    }));
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      action: 'validate-pool',
+      persistence: 'browser_local_storage',
+      pool: { id: 'pool_alias', name: '别名导入池' },
+    });
+  });
+
+  it('validates and normalizes browser snapshot exports without persisting them', async () => {
+    const response = await POST(createRequest({
+      action: 'validate-snapshot',
+      snapshot: {
+        snapshotId: 'snapshot_1',
+        poolId: 'pool_1',
+        timestamp: '2026-03-21T10:00:00.000Z',
+        stockCount: 99,
+        stocks: [
+          {
+            stockCode: '600519',
+            stockName: '贵州茅台',
+            market: 'SZ',
+            addReason: 'manual',
+            addDate: '2026-03-21',
+          },
+        ],
+      },
+    }));
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      action: 'validate-snapshot',
+      persistence: 'browser_local_storage',
+      snapshot: {
+        snapshotId: 'snapshot_1',
+        stockCount: 1,
+        stocks: [{ stockCode: '600519', market: 'SH' }],
+      },
+    });
+  });
+
+  it('rejects legacy stateful actions to prevent cross-user process state', async () => {
+    const response = await POST(createRequest({ action: 'create', name: '共享池' }));
+    const body = await response.json();
+
+    expect(response.status).toBe(410);
+    expect(body.error.message).toContain('仅保存在当前浏览器');
   });
 
   it('rejects unsupported actions', async () => {

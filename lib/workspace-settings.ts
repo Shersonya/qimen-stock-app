@@ -19,6 +19,10 @@ import {
   type QimenStockRating,
   type QimenTopEvilPattern,
 } from '@/lib/contracts/qimen';
+import {
+  MAX_DRAGON_HEAD_STRENGTH_SCORE,
+  MAX_QIMEN_PATTERN_SCORE,
+} from '@/lib/contracts/strategy';
 
 export const WORKSPACE_SETTINGS_STORAGE_KEY = 'qimen-workbench-settings-v1';
 
@@ -190,6 +194,63 @@ function toNumber(value: unknown, fallback: number) {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
+function clamp(value: number, min: number, max: number) {
+  return Math.min(Math.max(value, min), max);
+}
+
+function toBoundedNumber(
+  value: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+) {
+  return clamp(toNumber(value, fallback), min, max);
+}
+
+function toBoundedInteger(
+  value: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+) {
+  return Math.round(toBoundedNumber(value, fallback, min, max));
+}
+
+function sanitizeQimenThresholds(
+  value: unknown,
+  defaults: QimenPatternThresholds,
+): QimenPatternThresholds {
+  const raw = isObject(value) ? value : {};
+  const B = toBoundedInteger(
+    raw.B,
+    defaults.B,
+    0,
+    MAX_QIMEN_PATTERN_SCORE - 2,
+  );
+  const A = clamp(
+    toBoundedInteger(
+      raw.A,
+      defaults.A,
+      0,
+      MAX_QIMEN_PATTERN_SCORE - 1,
+    ),
+    B + 1,
+    MAX_QIMEN_PATTERN_SCORE - 1,
+  );
+  const S = clamp(
+    toBoundedInteger(
+      raw.S,
+      defaults.S,
+      0,
+      MAX_QIMEN_PATTERN_SCORE,
+    ),
+    A + 1,
+    MAX_QIMEN_PATTERN_SCORE,
+  );
+
+  return { S, A, B };
+}
+
 function toString(value: unknown, fallback: string) {
   return typeof value === 'string' && value.trim() ? value : fallback;
 }
@@ -204,44 +265,102 @@ function sanitizeStringArray(value: unknown, fallback: string[]) {
   );
 }
 
-function sanitizeDragonHeadWeights(
+export function normalizeDragonHeadWeights(
   value: unknown,
   defaults: DragonHeadWeights,
 ): DragonHeadWeights {
   const raw = isObject(value) ? value : {};
+  const keys = Object.keys(defaults) as DragonHeadFactorKey[];
+  let values = keys.map((key) => Math.max(0, toNumber(raw[key], defaults[key])));
+  let maxWeight = Math.max(...values);
 
-  return (
-    Object.keys(defaults) as DragonHeadFactorKey[]
-  ).reduce((acc, key) => {
-    acc[key] = toNumber(raw[key], defaults[key]);
+  if (maxWeight <= 0) {
+    values = keys.map((key) => Math.max(0, defaults[key]));
+    maxWeight = Math.max(...values);
+  }
+
+  const scaledTotal = values.reduce(
+    (total, weight) => total + weight / maxWeight,
+    0,
+  );
+  const normalized = values.map((weight) =>
+    Number(
+      (
+        (weight / maxWeight / scaledTotal) *
+        MAX_DRAGON_HEAD_STRENGTH_SCORE
+      ).toFixed(4),
+    ),
+  );
+  const largestIndex = values.indexOf(maxWeight);
+  const roundedTotal = normalized.reduce((total, weight) => total + weight, 0);
+  normalized[largestIndex] = Number(
+    (
+      normalized[largestIndex] +
+      (MAX_DRAGON_HEAD_STRENGTH_SCORE - roundedTotal)
+    ).toFixed(4),
+  );
+
+  return keys.reduce((acc, key, index) => {
+    acc[key] = normalized[index];
     return acc;
   }, { ...defaults });
 }
 
-function sanitizeDragonHeadThresholds(
+export function sanitizeDragonHeadThresholds(
   value: unknown,
   defaults: DragonHeadThresholds,
 ): DragonHeadThresholds {
   const raw = isObject(value) ? value : {};
 
   return {
-    newLeaderStrong: toNumber(raw.newLeaderStrong, defaults.newLeaderStrong),
-    oldCoreStrong: toNumber(raw.oldCoreStrong, defaults.oldCoreStrong),
-    weakLine: toNumber(raw.weakLine, defaults.weakLine),
-    topBoardStrong: toNumber(raw.topBoardStrong, defaults.topBoardStrong),
-    newThemeAverageStrong: toNumber(
+    newLeaderStrong: toBoundedNumber(
+      raw.newLeaderStrong,
+      defaults.newLeaderStrong,
+      0,
+      MAX_DRAGON_HEAD_STRENGTH_SCORE,
+    ),
+    oldCoreStrong: toBoundedNumber(
+      raw.oldCoreStrong,
+      defaults.oldCoreStrong,
+      0,
+      MAX_DRAGON_HEAD_STRENGTH_SCORE,
+    ),
+    weakLine: toBoundedNumber(
+      raw.weakLine,
+      defaults.weakLine,
+      0,
+      MAX_DRAGON_HEAD_STRENGTH_SCORE,
+    ),
+    topBoardStrong: toBoundedNumber(
+      raw.topBoardStrong,
+      defaults.topBoardStrong,
+      0,
+      MAX_DRAGON_HEAD_STRENGTH_SCORE,
+    ),
+    newThemeAverageStrong: toBoundedNumber(
       raw.newThemeAverageStrong,
       defaults.newThemeAverageStrong,
+      0,
+      MAX_DRAGON_HEAD_STRENGTH_SCORE,
     ),
-    oldLeaderWeakThreshold: toNumber(
+    oldLeaderWeakThreshold: toBoundedNumber(
       raw.oldLeaderWeakThreshold,
       defaults.oldLeaderWeakThreshold,
+      0,
+      MAX_DRAGON_HEAD_STRENGTH_SCORE,
     ),
-    themeTurnoverGrowthPct: toNumber(
+    themeTurnoverGrowthPct: toBoundedNumber(
       raw.themeTurnoverGrowthPct,
       defaults.themeTurnoverGrowthPct,
+      0,
+      10_000,
     ),
-    minFirstBoardCount: toNumber(raw.minFirstBoardCount, defaults.minFirstBoardCount),
+    minFirstBoardCount: toBoundedInteger(
+      raw.minFirstBoardCount,
+      defaults.minFirstBoardCount,
+      1,
+      100,
+    ),
   };
 }
 
@@ -293,11 +412,15 @@ export function sanitizeWorkspaceSettings(value: unknown): WorkspaceSettings {
         rawItem.level === 'C'
           ? rawItem.level
           : defaults.patternMap[item.name].level,
-      weight: toNumber(rawItem.weight, defaults.patternMap[item.name].weight),
+      weight: toBoundedNumber(
+        rawItem.weight,
+        defaults.patternMap[item.name].weight,
+        0,
+        MAX_QIMEN_PATTERN_SCORE,
+      ),
     };
   });
 
-  const thresholds = isObject(value.thresholds) ? value.thresholds : {};
   const risk = isObject(value.risk) ? value.risk : {};
   const visual = isObject(value.visual) ? value.visual : {};
   const rawRatingColors = isObject(visual.ratingColors) ? visual.ratingColors : {};
@@ -307,11 +430,7 @@ export function sanitizeWorkspaceSettings(value: unknown): WorkspaceSettings {
 
   return {
     patternMap,
-    thresholds: {
-      S: toNumber(thresholds.S, defaults.thresholds.S),
-      A: toNumber(thresholds.A, defaults.thresholds.A),
-      B: toNumber(thresholds.B, defaults.thresholds.B),
-    },
+    thresholds: sanitizeQimenThresholds(value.thresholds, defaults.thresholds),
     risk: {
       marketEnvironmentRequired: toBoolean(
         risk.marketEnvironmentRequired,
@@ -373,7 +492,7 @@ export function sanitizeWorkspaceSettings(value: unknown): WorkspaceSettings {
           : defaults.visual.boardStyle,
     },
     dragonHead: {
-      weights: sanitizeDragonHeadWeights(
+      weights: normalizeDragonHeadWeights(
         dragonHead.weights,
         defaultDragonHead.weights,
       ),
@@ -386,23 +505,29 @@ export function sanitizeWorkspaceSettings(value: unknown): WorkspaceSettings {
           isObject(dragonHead.circuitBreaker) ? dragonHead.circuitBreaker.enabled : undefined,
           defaultDragonHead.circuitBreaker.enabled,
         ),
-        limitDownCount: toNumber(
+        limitDownCount: toBoundedInteger(
           isObject(dragonHead.circuitBreaker)
             ? dragonHead.circuitBreaker.limitDownCount
             : undefined,
           defaultDragonHead.circuitBreaker.limitDownCount,
+          1,
+          10_000,
         ),
-        yesterdayLimitUpAvgReturn: toNumber(
+        yesterdayLimitUpAvgReturn: toBoundedNumber(
           isObject(dragonHead.circuitBreaker)
             ? dragonHead.circuitBreaker.yesterdayLimitUpAvgReturn
             : undefined,
           defaultDragonHead.circuitBreaker.yesterdayLimitUpAvgReturn,
+          -100,
+          100,
         ),
-        maxBoardHeight: toNumber(
+        maxBoardHeight: toBoundedInteger(
           isObject(dragonHead.circuitBreaker)
             ? dragonHead.circuitBreaker.maxBoardHeight
             : undefined,
           defaultDragonHead.circuitBreaker.maxBoardHeight,
+          0,
+          100,
         ),
       },
       manual: {

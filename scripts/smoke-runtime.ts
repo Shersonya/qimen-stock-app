@@ -40,6 +40,12 @@ function asArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
+function findMissingSummaryFields(details: Record<string, unknown>) {
+  return Object.entries(details)
+    .filter(([, value]) => value === null || value === undefined)
+    .map(([key]) => key);
+}
+
 const smokeCases: SmokeCase[] = [
   {
     kind: 'page',
@@ -103,9 +109,7 @@ const smokeCases: SmokeCase[] = [
     kind: 'api',
     name: 'api:dragon-head:monitor',
     path: '/api/dragon-head/monitor',
-    body: {
-      mode: 'mock_complete',
-    },
+    body: {},
     summarize: (payload) => {
       const data = asRecord(payload);
       const trendSwitch = asRecord(data.trendSwitch);
@@ -121,9 +125,7 @@ const smokeCases: SmokeCase[] = [
     kind: 'api',
     name: 'api:dragon-head:candidates',
     path: '/api/dragon-head/candidates',
-    body: {
-      mode: 'mock_degraded',
-    },
+    body: {},
     summarize: (payload) => {
       const data = asRecord(payload);
       const items = asArray(data.items);
@@ -131,8 +133,8 @@ const smokeCases: SmokeCase[] = [
       const strength = asRecord(firstItem.strength);
       return {
         total: data.total ?? null,
-        first: firstItem.stockCode ?? null,
-        confidence: strength.confidence ?? null,
+        first: firstItem.stockCode ?? '(none)',
+        confidence: strength.confidence ?? '(unavailable)',
       };
     },
   },
@@ -158,7 +160,7 @@ const smokeCases: SmokeCase[] = [
       return {
         total: data.total ?? null,
         source: meta.source ?? null,
-        first: stock.code ?? null,
+        first: stock.code ?? '(none)',
       };
     },
   },
@@ -180,7 +182,7 @@ const smokeCases: SmokeCase[] = [
         total: data.total ?? null,
         cached: meta.cached ?? null,
         universeSource: meta.universeSource ?? null,
-        first: firstItem.stockCode ?? null,
+        first: firstItem.stockCode ?? '(none)',
       };
     },
   },
@@ -205,7 +207,7 @@ const smokeCases: SmokeCase[] = [
         total: data.total ?? null,
         source: meta.source ?? 'live',
         filterDate: data.filterDate ?? null,
-        first: firstItem.stockCode ?? null,
+        first: firstItem.stockCode ?? '(none)',
       };
     },
   },
@@ -263,61 +265,32 @@ const smokeCases: SmokeCase[] = [
   },
   {
     kind: 'api',
-    name: 'api:stock-pool:list',
+    name: 'api:stock-pool:validate',
     path: '/api/stock-pool',
     body: {
-      action: 'list',
-    },
-    summarize: (payload) => {
-      const data = asRecord(payload);
-      const pools = asArray(data.pools);
-      return {
-        pools: pools.length,
-        activePoolId: data.activePoolId ?? null,
-      };
-    },
-  },
-  {
-    kind: 'api',
-    name: 'api:stock-pool:create',
-    path: '/api/stock-pool',
-    body: {
-      action: 'create',
-      name: '冒烟验收池',
-      stocks: [
-        {
-          stockCode: '600519',
-          stockName: '贵州茅台',
-          market: 'SH',
-          addReason: 'manual',
-          addDate: '2026-03-21',
-        },
-      ],
+      action: 'validate-pool',
+      pool: {
+        id: 'smoke_pool',
+        name: '冒烟验收池',
+        createdAt: '2026-03-21T00:00:00.000Z',
+        updatedAt: '2026-03-21T00:00:00.000Z',
+        stocks: [
+          {
+            stockCode: '600519',
+            stockName: '贵州茅台',
+            market: 'SH',
+            addReason: 'manual',
+            addDate: '2026-03-21',
+          },
+        ],
+      },
     },
     summarize: (payload) => {
       const data = asRecord(payload);
       const pool = asRecord(data.pool);
       const stocks = asArray(pool.stocks);
       return {
-        poolId: pool.id ?? null,
-        stockCount: stocks.length,
-      };
-    },
-  },
-  {
-    kind: 'api',
-    name: 'api:stock-pool:get',
-    path: '/api/stock-pool',
-    body: (context) => ({
-      action: 'get',
-      poolId: asRecord(asRecord(context['api:stock-pool:create']).pool).id,
-    }),
-    summarize: (payload) => {
-      const data = asRecord(payload);
-      const pool = asRecord(data.pool);
-      const stocks = asArray(pool.stocks);
-      return {
-        poolId: pool.id ?? null,
+        persistence: data.persistence ?? null,
         stockCount: stocks.length,
       };
     },
@@ -339,17 +312,10 @@ async function fetchWithTimeout(
   init?: RequestInit,
   timeoutMs = DEFAULT_TIMEOUT_MS,
 ) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-
-  try {
-    return await fetch(input, {
-      ...init,
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timeout);
-  }
+  return fetch(input, {
+    ...init,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
 }
 
 async function runPageCase(baseUrl: string, testCase: PageCase): Promise<SmokeResult> {
@@ -400,6 +366,11 @@ async function runApiCase(
       body: JSON.stringify(body),
     });
     const payload = (await response.json()) as Record<string, unknown>;
+    const details = testCase.summarize ? testCase.summarize(payload) : undefined;
+    const missingSummaryFields = details
+      ? findMissingSummaryFields(details)
+      : [];
+    const ok = response.ok && missingSummaryFields.length === 0;
 
     context[testCase.name] = payload;
 
@@ -407,11 +378,13 @@ async function runApiCase(
       name: testCase.name,
       status: response.status,
       durationMs: Date.now() - startedAt,
-      ok: response.ok,
-      details: testCase.summarize ? testCase.summarize(payload) : undefined,
-      error: response.ok
-        ? undefined
-        : JSON.stringify(payload.error ?? payload),
+      ok,
+      details,
+      error: !response.ok
+        ? JSON.stringify(payload.error ?? payload)
+        : missingSummaryFields.length > 0
+          ? `missing summary fields: ${missingSummaryFields.join(', ')}`
+          : undefined,
     };
   } catch (error) {
     return {

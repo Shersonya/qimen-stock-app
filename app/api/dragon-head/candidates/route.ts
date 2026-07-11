@@ -6,21 +6,19 @@ import type {
 } from '@/lib/contracts/dragon-head';
 import { toErrorResponse } from '@/lib/errors';
 import { getDragonHeadCandidates } from '@/lib/services/dragon-head';
+import { readGuardedJson } from '@/lib/utils/api-guard';
+import { parseDragonHeadMode } from '@/lib/utils/dragon-head-mode';
 
 export const runtime = 'nodejs';
 
 export async function POST(request: NextRequest) {
   try {
-    let payload: Partial<DragonHeadCandidatesRequest> = {};
-
-    try {
-      payload = (await request.json()) as Partial<DragonHeadCandidatesRequest>;
-    } catch {
-      payload = {};
-    }
+    const payload = await readGuardedJson<DragonHeadCandidatesRequest>(request, {
+      rateLimit: { scope: 'dragon-head-candidates', maxRequests: 12 },
+    });
 
     const result = await getDragonHeadCandidates({
-      mode: payload.mode,
+      mode: parseDragonHeadMode(payload.mode),
       dragonHeadConfigOverride: payload.dragonHeadConfigOverride,
     });
 

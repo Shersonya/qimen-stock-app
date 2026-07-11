@@ -7,11 +7,27 @@ import type {
   QimenPatternTone,
   QimenResult,
 } from '@/lib/contracts/qimen';
-import type {
-  QimenInvalidPalace,
-  QimenPatternEvaluation,
-  QimenPatternMatch,
+import {
+  DEFAULT_QIMEN_PATTERN_CONFIG,
+  type QimenInvalidPalace,
+  type QimenPatternEvaluation,
+  type QimenPatternMatch,
 } from '@/lib/qimen/auspicious-patterns';
+function resolveBullishSignal(
+  values: Array<string | null | undefined>,
+  evaluation: QimenPatternEvaluation,
+) {
+  const normalizeUseShenName = (value: string) => value.trim().replace(/星$/, '');
+  const configured = new Set(
+    (
+      evaluation.bullishUseShen ?? DEFAULT_QIMEN_PATTERN_CONFIG.bullishUseShen
+    ).map(normalizeUseShenName),
+  );
+
+  return values.some((value) =>
+    value ? configured.has(normalizeUseShenName(value)) : false,
+  );
+}
 
 function uniqueStrings(values: string[]) {
   return Array.from(new Set(values));
@@ -85,7 +101,7 @@ export function resolvePatternExclusionReason(
     ].filter((value): value is number => Boolean(value)),
   );
   const invalidProtectedPalace = evaluation.invalidPalaces.find((palace) => {
-    return protectedPalaceIds.has(palace.palaceId);
+    return protectedPalaceIds.has(palace.palaceId) && palace.reasons.length > 0;
   });
 
   if (riskConfig.excludeInvalidCorePalaces && invalidProtectedPalace) {
@@ -146,8 +162,10 @@ export function buildMarketPatternSummary(
     evaluation.corePalaces.timeStemPalaceId,
   );
   const exclusionReason = resolvePatternExclusionReason(item, evaluation, riskConfig);
-  const bullishSignal =
-    item.hourWindow.door === '生门' || item.hourWindow.god === '值符';
+  const bullishSignal = resolveBullishSignal(
+    [item.hourWindow.door, item.hourWindow.star, item.hourWindow.god],
+    evaluation,
+  );
 
   return {
     totalScore: evaluation.totalScore,
@@ -185,9 +203,11 @@ export function buildQimenPatternAnalysis(
   const bullishHourPalace = qimen.palaces.find(
     (palace) => palace.position === timeStemPalaceId,
   );
-  const bullishSignal = Boolean(
-    bullishHourPalace &&
-      (bullishHourPalace.door === '生门' || bullishHourPalace.god === '值符'),
+  const bullishSignal = resolveBullishSignal(
+    bullishHourPalace
+      ? [bullishHourPalace.door, bullishHourPalace.star, bullishHourPalace.god]
+      : [],
+    evaluation,
   );
   const invalidPalaces = evaluation.invalidPalaces.map((palace) => ({
     palaceId: palace.palaceId,

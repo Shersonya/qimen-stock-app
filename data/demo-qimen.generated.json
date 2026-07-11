@@ -1,0 +1,1765 @@
+{
+  "version": 1,
+  "fixtures": {
+    "600519": {
+      "response": {
+        "stock": {
+          "code": "600519",
+          "name": "贵州茅台",
+          "market": "SH",
+          "listingDate": "2001-08-27",
+          "listingTime": "09:30",
+          "timeSource": "default"
+        },
+        "qimen": {
+          "yinYang": "阴",
+          "ju": 7,
+          "valueStar": "天冲",
+          "valueDoor": "伤门",
+          "palaces": [
+            {
+              "index": 0,
+              "position": 4,
+              "name": "巽",
+              "star": "天蓬",
+              "door": "景门",
+              "god": "九地",
+              "skyGan": "戊",
+              "skyExtraGan": "丁",
+              "groundGan": "丙",
+              "groundExtraGan": null,
+              "outGan": "壬",
+              "outExtraGan": null,
+              "branches": [
+                "辰",
+                "巳"
+              ],
+              "wuxing": "木",
+              "emptyMarkers": []
+            },
+            {
+              "index": 1,
+              "position": 9,
+              "name": "离",
+              "star": "天心",
+              "door": "杜门",
+              "god": "玄武",
+              "skyGan": "壬",
+              "skyExtraGan": null,
+              "groundGan": "庚",
+              "groundExtraGan": null,
+              "outGan": "癸",
+              "outExtraGan": null,
+              "branches": [
+                "午"
+              ],
+              "wuxing": "火",
+              "emptyMarkers": []
+            },
+            {
+              "index": 2,
+              "position": 2,
+              "name": "坤",
+              "star": "天柱",
+              "door": "伤门",
+              "god": "白虎",
+              "skyGan": "癸",
+              "skyExtraGan": null,
+              "groundGan": "戊",
+              "groundExtraGan": "丁",
+              "outGan": "己",
+              "outExtraGan": null,
+              "branches": [
+                "未",
+                "申"
+              ],
+              "wuxing": "土",
+              "emptyMarkers": []
+            },
+            {
+              "index": 3,
+              "position": 3,
+              "name": "震",
+              "star": "天任",
+              "door": "死门",
+              "god": "九天",
+              "skyGan": "庚",
+              "skyExtraGan": null,
+              "groundGan": "乙",
+              "groundExtraGan": null,
+              "outGan": "戊",
+              "outExtraGan": "丁",
+              "branches": [
+                "卯"
+              ],
+              "wuxing": "木",
+              "emptyMarkers": [
+                "时空"
+              ]
+            },
+            {
+              "index": 4,
+              "position": 5,
+              "name": "中",
+              "star": "天禽",
+              "door": "--",
+              "god": "--",
+              "skyGan": "",
+              "skyExtraGan": null,
+              "groundGan": "",
+              "groundExtraGan": null,
+              "outGan": null,
+              "outExtraGan": null,
+              "branches": [],
+              "wuxing": "土",
+              "emptyMarkers": []
+            },
+            {
+              "index": 5,
+              "position": 7,
+              "name": "兑",
+              "star": "天芮",
+              "door": "生门",
+              "god": "六合",
+              "skyGan": "己",
+              "skyExtraGan": null,
+              "groundGan": "壬",
+              "groundExtraGan": null,
+              "outGan": "辛",
+              "outExtraGan": null,
+              "branches": [
+                "酉"
+              ],
+              "wuxing": "金",
+              "emptyMarkers": []
+            },
+            {
+              "index": 6,
+              "position": 8,
+              "name": "艮",
+              "star": "天冲",
+              "door": "惊门",
+              "god": "值符",
+              "skyGan": "丙",
+              "skyExtraGan": null,
+              "groundGan": "辛",
+              "groundExtraGan": null,
+              "outGan": "庚",
+              "outExtraGan": null,
+              "branches": [
+                "丑",
+                "寅"
+              ],
+              "wuxing": "土",
+              "emptyMarkers": [
+                "日空",
+                "时空"
+              ]
+            },
+            {
+              "index": 7,
+              "position": 1,
+              "name": "坎",
+              "star": "天辅",
+              "door": "开门",
+              "god": "腾蛇",
+              "skyGan": "乙",
+              "skyExtraGan": null,
+              "groundGan": "己",
+              "groundExtraGan": null,
+              "outGan": "丙",
+              "outExtraGan": null,
+              "branches": [
+                "子"
+              ],
+              "wuxing": "水",
+              "emptyMarkers": [
+                "日空"
+              ]
+            },
+            {
+              "index": 8,
+              "position": 6,
+              "name": "乾",
+              "star": "天英",
+              "door": "休门",
+              "god": "太阴",
+              "skyGan": "辛",
+              "skyExtraGan": null,
+              "groundGan": "癸",
+              "groundExtraGan": null,
+              "outGan": "乙",
+              "outExtraGan": null,
+              "branches": [
+                "戌",
+                "亥"
+              ],
+              "wuxing": "金",
+              "emptyMarkers": []
+            }
+          ],
+          "meta": {
+            "analysisTime": "2001-08-27T01:30:00.000Z",
+            "solarTerm": "处暑",
+            "xunHead": "甲辰",
+            "xunHeadGan": "癸",
+            "yearGanzhi": "辛巳",
+            "monthGanzhi": "丙申",
+            "dayGanzhi": "壬戌",
+            "hourGanzhi": "乙巳",
+            "rikong": "子丑",
+            "shikong": "寅卯",
+            "isFuyin": false,
+            "isFanyin": false,
+            "isWubuyushi": false,
+            "valueStarPalace": 8,
+            "valueDoorPalace": 2
+          }
+        },
+        "plum": {
+          "status": "ready",
+          "priceBasis": "open",
+          "priceValue": "1468.00",
+          "upperNumber": 1468,
+          "lowerNumber": 0,
+          "movingLine": 4,
+          "upperTrigram": "震",
+          "lowerTrigram": "坤",
+          "original": {
+            "code": "震坤",
+            "name": "雷地豫",
+            "words": "利建侯行师。",
+            "whiteWords": "《豫》卦:有利于分封诸侯和行军。",
+            "picture": "雷出地奋，豫。先王以作乐崇德，殷荐之上帝，以配祖考。",
+            "whitePicture": "春雷轰鸣，大地震动，催发万物，这是豫卦的卦象。先王观此卦象，取法于声满大地的雷鸣，制作音乐，歌功颂德，光荣归于上帝，光荣归于祖考。",
+            "stockSuggestion": "阴阴阳阴阴阴，五阴爻和应一阳爻，象征着弱者服从强者，强者能够贯彻实行自己的意志。春雷轰鸣，大地萌动，催发万物，借力打力,尽情拉升。",
+            "yaoci": "六二二爻中中：凿石得玉，淘沙得珠。眼前目下，何用踌躇。\n　  　九四四爻上上：名成利遂勿忧煎，菊里秋风道坦然。得意便垂三尺钓，长竿获得锦鳞鲜。\n　  　上六六爻下下：独钓寒潭涧，中途兴已阑。水寒鱼不饵，小艇月明还。\n"
+          },
+          "mutual": {
+            "code": "坤坤",
+            "name": "坤为地",
+            "words": "元，亨，利牝马之贞。君子有攸往，先迷后得主。利西南得朋，东北丧朋。安贞，吉。",
+            "whiteWords": "《坤》卦:大通顺。占问雌马有利。君子有所往，起先迷路，后来得到房主人( 的接待 )。有利于到西南方去赚钱，到东北去会失财。占问安居，吉。",
+            "picture": "地势坤，君子以厚德载物。。",
+            "whitePicture": "大地的形势平铺舒展，顺承天道。君子观此卦象，取法于地，以深厚的德行来承担重大的责任。",
+            "stockSuggestion": "阴阴阴阴阴阴，大地厚实，承载万物，柔顺舒展，窄幅收敛,主力手法隐蔽,走势柔和,股随龙头股而动。 ",
+            "yaoci": "六二二爻上上：师征千里福绵绵，造化生成信自然。功名得就神明助，蛇鬼相逢自变迁。万顷波涛无点化，一天风月更幽闲。大明在在红轮照，名利何须自作难。\n　  　陆肆四爻下下：路不通，门闭塞。谨慎提防，月藏云黑。\n　  　上六六爻下中：月缺花残，镜破钗分。休来休往，事始安宁。\n"
+          },
+          "changed": {
+            "code": "坤坤",
+            "name": "坤为地",
+            "words": "元，亨，利牝马之贞。君子有攸往，先迷后得主。利西南得朋，东北丧朋。安贞，吉。",
+            "whiteWords": "《坤》卦:大通顺。占问雌马有利。君子有所往，起先迷路，后来得到房主人( 的接待 )。有利于到西南方去赚钱，到东北去会失财。占问安居，吉。",
+            "picture": "地势坤，君子以厚德载物。。",
+            "whitePicture": "大地的形势平铺舒展，顺承天道。君子观此卦象，取法于地，以深厚的德行来承担重大的责任。",
+            "stockSuggestion": "阴阴阴阴阴阴，大地厚实，承载万物，柔顺舒展，窄幅收敛,主力手法隐蔽,走势柔和,股随龙头股而动。 ",
+            "yaoci": "六二二爻上上：师征千里福绵绵，造化生成信自然。功名得就神明助，蛇鬼相逢自变迁。万顷波涛无点化，一天风月更幽闲。大明在在红轮照，名利何须自作难。\n　  　陆肆四爻下下：路不通，门闭塞。谨慎提防，月藏云黑。\n　  　上六六爻下中：月缺花残，镜破钗分。休来休往，事始安宁。\n"
+          }
+        },
+        "patternAnalysis": {
+          "totalScore": 19,
+          "rating": "B",
+          "energyLabel": "高强度(资金驱动)",
+          "summary": "主力资金在利好驱动下入场，短期动能强劲。",
+          "corePatternsLabel": "[A]青龙返首(巽4宫)、[C]奇仪相合(坤2宫)、[C]门宫和义(巽4宫)",
+          "bullishSignal": false,
+          "predictedDirection": "观望",
+          "matchedPatternNames": [
+            "青龙返首",
+            "奇仪相合",
+            "门宫和义"
+          ],
+          "hourPatternNames": [],
+          "counts": {
+            "COMPOSITE": 0,
+            "A": 1,
+            "B": 0,
+            "C": 3
+          },
+          "invalidPalaces": [
+            {
+              "palaceId": 3,
+              "palaceLabel": "震3宫",
+              "reasons": [
+                "空亡"
+              ],
+              "topEvilPatterns": []
+            },
+            {
+              "palaceId": 8,
+              "palaceLabel": "艮8宫",
+              "reasons": [
+                "空亡"
+              ],
+              "topEvilPatterns": []
+            },
+            {
+              "palaceId": 1,
+              "palaceLabel": "坎1宫",
+              "reasons": [
+                "空亡"
+              ],
+              "topEvilPatterns": []
+            }
+          ],
+          "palaceAnnotations": [
+            {
+              "palaceIndex": 0,
+              "palacePosition": 4,
+              "palaceName": "巽",
+              "tone": "gold",
+              "isHourPalace": false,
+              "isValueDoorPalace": false,
+              "isShengDoorPalace": false,
+              "patternNames": [
+                "青龙返首",
+                "门宫和义"
+              ],
+              "patterns": [
+                {
+                  "name": "青龙返首",
+                  "level": "A",
+                  "weight": 10,
+                  "meaning": "主力资金在利好驱动下入场，短期动能强劲。",
+                  "palaceId": 4,
+                  "palaceLabel": "巽4宫"
+                },
+                {
+                  "name": "门宫和义",
+                  "level": "C",
+                  "weight": 3,
+                  "meaning": "个股结构与当下表现相生，适合中短结合地持续跟踪。",
+                  "palaceId": 4,
+                  "palaceLabel": "巽4宫"
+                }
+              ],
+              "invalidReasons": [],
+              "topEvilPatterns": []
+            },
+            {
+              "palaceIndex": 1,
+              "palacePosition": 9,
+              "palaceName": "离",
+              "tone": "none",
+              "isHourPalace": false,
+              "isValueDoorPalace": false,
+              "isShengDoorPalace": false,
+              "patternNames": [],
+              "patterns": [],
+              "invalidReasons": [],
+              "topEvilPatterns": []
+            },
+            {
+              "palaceIndex": 2,
+              "palacePosition": 2,
+              "palaceName": "坤",
+              "tone": "blue",
+              "isHourPalace": false,
+              "isValueDoorPalace": true,
+              "isShengDoorPalace": false,
+              "patternNames": [
+                "奇仪相合"
+              ],
+              "patterns": [
+                {
+                  "name": "奇仪相合",
+                  "level": "C",
+                  "weight": 3,
+                  "meaning": "多空力量短暂合拍，震荡环境里更容易形成向上合力。",
+                  "palaceId": 2,
+                  "palaceLabel": "坤2宫"
+                }
+              ],
+              "invalidReasons": [],
+              "topEvilPatterns": []
+            },
+            {
+              "palaceIndex": 3,
+              "palacePosition": 3,
+              "palaceName": "震",
+              "tone": "muted",
+              "isHourPalace": false,
+              "isValueDoorPalace": false,
+              "isShengDoorPalace": false,
+              "patternNames": [],
+              "patterns": [],
+              "invalidReasons": [
+                "空亡"
+              ],
+              "topEvilPatterns": []
+            },
+            {
+              "palaceIndex": 4,
+              "palacePosition": 5,
+              "palaceName": "中",
+              "tone": "none",
+              "isHourPalace": false,
+              "isValueDoorPalace": false,
+              "isShengDoorPalace": false,
+              "patternNames": [],
+              "patterns": [],
+              "invalidReasons": [],
+              "topEvilPatterns": []
+            },
+            {
+              "palaceIndex": 5,
+              "palacePosition": 7,
+              "palaceName": "兑",
+              "tone": "none",
+              "isHourPalace": false,
+              "isValueDoorPalace": false,
+              "isShengDoorPalace": true,
+              "patternNames": [],
+              "patterns": [],
+              "invalidReasons": [],
+              "topEvilPatterns": []
+            },
+            {
+              "palaceIndex": 6,
+              "palacePosition": 8,
+              "palaceName": "艮",
+              "tone": "muted",
+              "isHourPalace": false,
+              "isValueDoorPalace": false,
+              "isShengDoorPalace": false,
+              "patternNames": [],
+              "patterns": [],
+              "invalidReasons": [
+                "空亡"
+              ],
+              "topEvilPatterns": []
+            },
+            {
+              "palaceIndex": 7,
+              "palacePosition": 1,
+              "palaceName": "坎",
+              "tone": "muted",
+              "isHourPalace": true,
+              "isValueDoorPalace": false,
+              "isShengDoorPalace": false,
+              "patternNames": [],
+              "patterns": [],
+              "invalidReasons": [
+                "空亡"
+              ],
+              "topEvilPatterns": []
+            },
+            {
+              "palaceIndex": 8,
+              "palacePosition": 6,
+              "palaceName": "乾",
+              "tone": "blue",
+              "isHourPalace": false,
+              "isValueDoorPalace": false,
+              "isShengDoorPalace": false,
+              "patternNames": [
+                "门宫和义"
+              ],
+              "patterns": [
+                {
+                  "name": "门宫和义",
+                  "level": "C",
+                  "weight": 3,
+                  "meaning": "个股结构与当下表现相生，适合中短结合地持续跟踪。",
+                  "palaceId": 6,
+                  "palaceLabel": "乾6宫"
+                }
+              ],
+              "invalidReasons": [],
+              "topEvilPatterns": []
+            }
+          ]
+        },
+        "deepDiagnosis": {
+          "basis": {
+            "stockCode": "600519",
+            "stockName": "贵州茅台",
+            "analysisTime": "2001-08-27T01:30:00.000Z",
+            "chartBasis": "listing_time",
+            "generatedAt": "2026-07-11T00:00:00.000Z",
+            "yearGanzhi": "辛巳",
+            "monthGanzhi": "丙申",
+            "dayGanzhi": "壬戌",
+            "hourGanzhi": "乙巳"
+          },
+          "coreConclusion": "此局生门落 兑7宫，虽有局部机会，但利润端与执行端配合不够稳定，宜先观望。",
+          "action": "WATCH",
+          "actionLabel": "中性观察 / 等待独立确认",
+          "successProbability": 72,
+          "confidenceBasis": "heuristic_rule_score",
+          "actionBasis": "structural_research_label",
+          "riskLevel": "中",
+          "firstImpression": "全局不伏吟，局面仍有转圜空间；未见反吟，剧烈翻转概率相对有限；不属五不遇时，执行层阻力略轻；日空 子丑、时空 寅卯",
+          "globalPattern": {
+            "isFuyin": false,
+            "isFanyin": false,
+            "isWubuyushi": false,
+            "rikong": "子丑",
+            "shikong": "寅卯",
+            "summary": "全局不伏吟，局面仍有转圜空间；未见反吟，剧烈翻转概率相对有限；不属五不遇时，执行层阻力略轻；日空 子丑、时空 寅卯。"
+          },
+          "useShen": [
+            {
+              "kind": "dayStem",
+              "label": "日干",
+              "value": "壬",
+              "palacePosition": 9,
+              "palaceName": "离",
+              "direction": "正南",
+              "summary": "日干壬 落 离9宫，宫内为 天心星 / 杜门 / 玄武。"
+            },
+            {
+              "kind": "hourStem",
+              "label": "时干",
+              "value": "乙",
+              "palacePosition": 1,
+              "palaceName": "坎",
+              "direction": "正北",
+              "summary": "时干乙 落 坎1宫，宫内为 天辅星 / 开门 / 腾蛇，并带 日空。"
+            },
+            {
+              "kind": "shengDoor",
+              "label": "核心用神",
+              "value": "生门",
+              "palacePosition": 7,
+              "palaceName": "兑",
+              "direction": "正西",
+              "summary": "核心用神生门 落 兑7宫，宫内为 天芮星 / 生门 / 六合。"
+            },
+            {
+              "kind": "valueDoor",
+              "label": "值使门",
+              "value": "伤门",
+              "palacePosition": 2,
+              "palaceName": "坤",
+              "direction": "西南",
+              "summary": "值使门伤门 落 坤2宫，宫内为 天柱星 / 伤门 / 白虎。"
+            }
+          ],
+          "palaceReadings": [
+            {
+              "title": "生门宫",
+              "role": "利润与结果",
+              "palacePosition": 7,
+              "palaceName": "兑",
+              "skyGan": "己",
+              "groundGan": "壬",
+              "star": "天芮星",
+              "door": "生门",
+              "god": "六合",
+              "emptyMarkers": [],
+              "relationToDayStemPalace": "我克",
+              "tianShi": "天芮主拖累与反复，常见杂音、包袱或修复成本。",
+              "diLi": "兑7宫属 金，相对日干宫为 我克。",
+              "renHe": "生门主利润与增量，是本次求财判断的核心用神。",
+              "shenZhu": "六合主协同与撮合，容易形成共识。",
+              "stemPattern": "己壬 为天盘克地盘，主动作强，但也容易过急。",
+              "summary": "生门宫落 兑7宫，九星、八门、八神分别为 天芮星 / 生门 / 六合，综合观感为 中性偏谨慎。"
+            },
+            {
+              "title": "日干宫",
+              "role": "投资人与本金",
+              "palacePosition": 9,
+              "palaceName": "离",
+              "skyGan": "壬",
+              "groundGan": "庚",
+              "star": "天心星",
+              "door": "杜门",
+              "god": "玄武",
+              "emptyMarkers": [],
+              "relationToDayStemPalace": "比和",
+              "tianShi": "天心主判断与效率，利于清晰定价和顺势决策。",
+              "diLi": "离9宫属 火，相对日干宫为 比和。",
+              "renHe": "杜门主闭塞与受阻，利于防守，不利激进追价。",
+              "shenZhu": "玄武多暗盘与反复，容易出现拖延和假动作。",
+              "stemPattern": "壬庚 为地盘生天盘，基础面在托举事件演化。",
+              "summary": "日干宫落 离9宫，九星、八门、八神分别为 天心星 / 杜门 / 玄武，综合观感为 有承托。"
+            },
+            {
+              "title": "时干宫",
+              "role": "当前交易事态",
+              "palacePosition": 1,
+              "palaceName": "坎",
+              "skyGan": "乙",
+              "groundGan": "己",
+              "star": "天辅星",
+              "door": "开门",
+              "god": "腾蛇",
+              "emptyMarkers": [
+                "日空"
+              ],
+              "relationToDayStemPalace": "克我",
+              "tianShi": "天辅主助力与修复，利于消息、逻辑和资金形成共振。",
+              "diLi": "坎1宫属 水，相对日干宫为 克我。",
+              "renHe": "开门主开张与兑现，利于交易执行与趋势展开。 此宫同时见 日空，会削弱门象兑现度。",
+              "shenZhu": "腾蛇多虚实难辨，容易放大预期差与犹疑。",
+              "stemPattern": "乙己 为天盘克地盘，主动作强，但也容易过急。",
+              "summary": "时干宫落 坎1宫，九星、八门、八神分别为 天辅星 / 开门 / 腾蛇，综合观感为 受压制。"
+            }
+          ],
+          "decisionRationale": [
+            "生门宫评分 4，时干宫评分 -1，日干宫评分 0。",
+            "生门宫对时干宫构成生扶或比和，利润端能够承接交易动作。",
+            "生门宫未直接反克时干宫，仍有转化为收益的空间。",
+            "当前不属五不遇时，执行层阻滞略轻。"
+          ],
+          "outlooks": [
+            {
+              "horizon": "短线结构",
+              "trend": "震荡",
+              "detail": "短线结构先看时干宫 坎1宫的门神组合。命盘为 开门 / 腾蛇，这里只表达结构倾向，不代表下一交易日预测。"
+            },
+            {
+              "horizon": "波段结构",
+              "trend": "震荡",
+              "detail": "波段结构重点看值使门所在的 坤2宫，可把 第 2 个观察节点附近 作为复核节奏；若 子丑 / 寅卯 填实，再结合量价确认。"
+            },
+            {
+              "horizon": "中期结构",
+              "trend": "震荡",
+              "detail": "中期结构主要看生门宫与日干宫的生克。兑7宫若承托 离9宫，代表命盘结构相对积极；否则以反复结构理解。"
+            },
+            {
+              "horizon": "长期结构",
+              "trend": "偏多",
+              "detail": "长期结构主要受大格局影响。更适合结合节气切换和板块环境做二次验证。"
+            }
+          ],
+          "keyTimingHints": [
+            "日空为 子丑，仅在行情与盘面结构发生变化时复核其是否填实。",
+            "时空为 寅卯，应结合实时价格与量能复核，不预设节奏切换时点。",
+            "值使门落 2 宫，只把该宫的门、星、神与行情共振作为后续复核条件，不映射到具体交易日或周数。"
+          ],
+          "actionGuide": [
+            "当前命盘结构以中性观察为主，先用行情与基本面验证，不据此直接入场。",
+            "重点观察 坎1宫和 兑7宫后续是否从相克转为比和或生扶。",
+            "若值使门所在 2 宫的门、星、神组合在后续复核中转强，再结合行情与基本面重新评估。",
+            "本结果仅供玄学研究与产品功能演示，不构成投资建议。"
+          ],
+          "note": "规则置信度来自显式启发式评分，不是历史胜率或收益概率；本报告是上市命盘结构研究，不替代行情、基本面与风险判断。"
+        }
+      },
+      "marketScreenItem": {
+        "stock": {
+          "code": "600519",
+          "name": "贵州茅台",
+          "market": "SH",
+          "listingDate": "2001-08-27",
+          "sector": "白酒"
+        },
+        "hourWindow": {
+          "stem": "乙",
+          "palaceName": "坎",
+          "position": 1,
+          "door": "开门",
+          "star": "天辅星",
+          "god": "腾蛇"
+        },
+        "dayWindow": {
+          "stem": "壬",
+          "palaceName": "离",
+          "position": 9,
+          "door": "杜门",
+          "star": "天心星",
+          "god": "玄武"
+        },
+        "monthWindow": {
+          "stem": "丙",
+          "palaceName": "艮",
+          "position": 8,
+          "door": "惊门",
+          "star": "天冲星",
+          "god": "值符"
+        },
+        "patternInput": {
+          "stock_id": "600519",
+          "stock_name": "贵州茅台",
+          "qimen_data": {
+            "天盘干": [
+              "戊",
+              "壬",
+              "癸",
+              "庚",
+              "",
+              "己",
+              "丙",
+              "乙",
+              "辛"
+            ],
+            "天盘寄干": [
+              "丁",
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null
+            ],
+            "地盘干": [
+              "丙",
+              "庚",
+              "戊",
+              "乙",
+              "",
+              "壬",
+              "辛",
+              "己",
+              "癸"
+            ],
+            "地盘寄干": [
+              null,
+              null,
+              "丁",
+              null,
+              null,
+              null,
+              null,
+              null,
+              null
+            ],
+            "星盘": [
+              "天蓬",
+              "天心",
+              "天柱",
+              "天任",
+              "天禽",
+              "天芮",
+              "天冲",
+              "天辅",
+              "天英"
+            ],
+            "门盘": [
+              "景门",
+              "杜门",
+              "伤门",
+              "死门",
+              "--",
+              "生门",
+              "惊门",
+              "开门",
+              "休门"
+            ],
+            "神盘": [
+              "九地",
+              "玄武",
+              "白虎",
+              "九天",
+              "--",
+              "六合",
+              "值符",
+              "腾蛇",
+              "太阴"
+            ],
+            "宫位信息": [
+              {
+                "id": 4,
+                "五行": "木",
+                "八卦": "巽",
+                "状态": {
+                  "空亡": false
+                }
+              },
+              {
+                "id": 9,
+                "五行": "火",
+                "八卦": "离",
+                "状态": {
+                  "空亡": false
+                }
+              },
+              {
+                "id": 2,
+                "五行": "土",
+                "八卦": "坤",
+                "状态": {
+                  "空亡": false
+                }
+              },
+              {
+                "id": 3,
+                "五行": "木",
+                "八卦": "震",
+                "状态": {
+                  "空亡": true
+                }
+              },
+              {
+                "id": 5,
+                "五行": "土",
+                "八卦": "中",
+                "状态": {
+                  "空亡": false
+                }
+              },
+              {
+                "id": 7,
+                "五行": "金",
+                "八卦": "兑",
+                "状态": {
+                  "空亡": false
+                }
+              },
+              {
+                "id": 8,
+                "五行": "土",
+                "八卦": "艮",
+                "状态": {
+                  "空亡": true
+                }
+              },
+              {
+                "id": 1,
+                "五行": "水",
+                "八卦": "坎",
+                "状态": {
+                  "空亡": true
+                }
+              },
+              {
+                "id": 6,
+                "五行": "金",
+                "八卦": "乾",
+                "状态": {
+                  "空亡": false
+                }
+              }
+            ],
+            "值使门": "伤门",
+            "全局时间": {
+              "日干支": "壬戌",
+              "时干支": "乙巳",
+              "旬首干": "癸",
+              "是否伏吟": false
+            }
+          }
+        },
+        "patternSummary": {
+          "totalScore": 19,
+          "rating": "B",
+          "energyLabel": "高强度(资金驱动)",
+          "summary": "主力资金在利好驱动下入场，短期动能强劲。",
+          "corePatternsLabel": "[A]青龙返首(巽4宫)、[C]奇仪相合(坤2宫)、[C]门宫和义(巽4宫)",
+          "matchedPatternNames": [
+            "青龙返首",
+            "奇仪相合",
+            "门宫和义"
+          ],
+          "hourPatternNames": [],
+          "counts": {
+            "COMPOSITE": 0,
+            "A": 1,
+            "B": 0,
+            "C": 3
+          },
+          "bullishSignal": false,
+          "predictedDirection": "观望",
+          "isEligible": false,
+          "exclusionReason": "核心用神受制: 坎1宫 空亡",
+          "palacePositions": [
+            4,
+            2,
+            6
+          ],
+          "matches": [
+            {
+              "name": "青龙返首",
+              "level": "A",
+              "weight": 10,
+              "meaning": "主力资金在利好驱动下入场，短期动能强劲。",
+              "palaceId": 4,
+              "palaceLabel": "巽4宫"
+            },
+            {
+              "name": "奇仪相合",
+              "level": "C",
+              "weight": 3,
+              "meaning": "多空力量短暂合拍，震荡环境里更容易形成向上合力。",
+              "palaceId": 2,
+              "palaceLabel": "坤2宫"
+            },
+            {
+              "name": "门宫和义",
+              "level": "C",
+              "weight": 3,
+              "meaning": "个股结构与当下表现相生，适合中短结合地持续跟踪。",
+              "palaceId": 4,
+              "palaceLabel": "巽4宫"
+            },
+            {
+              "name": "门宫和义",
+              "level": "C",
+              "weight": 3,
+              "meaning": "个股结构与当下表现相生，适合中短结合地持续跟踪。",
+              "palaceId": 6,
+              "palaceLabel": "乾6宫"
+            }
+          ],
+          "invalidPalaces": [
+            {
+              "palaceId": 3,
+              "palaceLabel": "震3宫",
+              "reasons": [
+                "空亡"
+              ],
+              "topEvilPatterns": []
+            },
+            {
+              "palaceId": 8,
+              "palaceLabel": "艮8宫",
+              "reasons": [
+                "空亡"
+              ],
+              "topEvilPatterns": []
+            },
+            {
+              "palaceId": 1,
+              "palaceLabel": "坎1宫",
+              "reasons": [
+                "空亡"
+              ],
+              "topEvilPatterns": []
+            }
+          ]
+        }
+      }
+    },
+    "000001": {
+      "response": {
+        "stock": {
+          "code": "000001",
+          "name": "平安银行",
+          "market": "SZ",
+          "listingDate": "1991-04-03",
+          "listingTime": "09:30",
+          "timeSource": "default"
+        },
+        "qimen": {
+          "yinYang": "阳",
+          "ju": 9,
+          "valueStar": "天禽",
+          "valueDoor": "死门",
+          "palaces": [
+            {
+              "index": 0,
+              "position": 4,
+              "name": "巽",
+              "star": "天任",
+              "door": "开门",
+              "god": "白虎",
+              "skyGan": "丁",
+              "skyExtraGan": null,
+              "groundGan": "辛",
+              "groundExtraGan": null,
+              "outGan": "丙",
+              "outExtraGan": null,
+              "branches": [
+                "辰",
+                "巳"
+              ],
+              "wuxing": "木",
+              "emptyMarkers": [
+                "日空"
+              ]
+            },
+            {
+              "index": 1,
+              "position": 9,
+              "name": "离",
+              "star": "天冲",
+              "door": "休门",
+              "god": "玄武",
+              "skyGan": "癸",
+              "skyExtraGan": null,
+              "groundGan": "乙",
+              "groundExtraGan": null,
+              "outGan": "庚",
+              "outExtraGan": null,
+              "branches": [
+                "午"
+              ],
+              "wuxing": "火",
+              "emptyMarkers": []
+            },
+            {
+              "index": 2,
+              "position": 2,
+              "name": "坤",
+              "star": "天辅",
+              "door": "生门",
+              "god": "九地",
+              "skyGan": "戊",
+              "skyExtraGan": null,
+              "groundGan": "己",
+              "groundExtraGan": "壬",
+              "outGan": "辛",
+              "outExtraGan": null,
+              "branches": [
+                "未",
+                "申"
+              ],
+              "wuxing": "土",
+              "emptyMarkers": []
+            },
+            {
+              "index": 3,
+              "position": 3,
+              "name": "震",
+              "star": "天蓬",
+              "door": "惊门",
+              "god": "六合",
+              "skyGan": "己",
+              "skyExtraGan": "壬",
+              "groundGan": "庚",
+              "groundExtraGan": null,
+              "outGan": "戊",
+              "outExtraGan": null,
+              "branches": [
+                "卯"
+              ],
+              "wuxing": "木",
+              "emptyMarkers": []
+            },
+            {
+              "index": 4,
+              "position": 5,
+              "name": "中",
+              "star": "天禽",
+              "door": "--",
+              "god": "--",
+              "skyGan": "",
+              "skyExtraGan": null,
+              "groundGan": "",
+              "groundExtraGan": null,
+              "outGan": null,
+              "outExtraGan": null,
+              "branches": [],
+              "wuxing": "土",
+              "emptyMarkers": []
+            },
+            {
+              "index": 5,
+              "position": 7,
+              "name": "兑",
+              "star": "天英",
+              "door": "伤门",
+              "god": "九天",
+              "skyGan": "丙",
+              "skyExtraGan": null,
+              "groundGan": "丁",
+              "groundExtraGan": null,
+              "outGan": "乙",
+              "outExtraGan": null,
+              "branches": [
+                "酉"
+              ],
+              "wuxing": "金",
+              "emptyMarkers": []
+            },
+            {
+              "index": 6,
+              "position": 8,
+              "name": "艮",
+              "star": "天心",
+              "door": "死门",
+              "god": "太阴",
+              "skyGan": "乙",
+              "skyExtraGan": null,
+              "groundGan": "丙",
+              "groundExtraGan": null,
+              "outGan": "癸",
+              "outExtraGan": null,
+              "branches": [
+                "丑",
+                "寅"
+              ],
+              "wuxing": "土",
+              "emptyMarkers": [
+                "时空"
+              ]
+            },
+            {
+              "index": 7,
+              "position": 1,
+              "name": "坎",
+              "star": "天柱",
+              "door": "景门",
+              "god": "腾蛇",
+              "skyGan": "辛",
+              "skyExtraGan": null,
+              "groundGan": "戊",
+              "groundExtraGan": null,
+              "outGan": "丁",
+              "outExtraGan": null,
+              "branches": [
+                "子"
+              ],
+              "wuxing": "水",
+              "emptyMarkers": [
+                "时空"
+              ]
+            },
+            {
+              "index": 8,
+              "position": 6,
+              "name": "乾",
+              "star": "天芮",
+              "door": "杜门",
+              "god": "值符",
+              "skyGan": "庚",
+              "skyExtraGan": null,
+              "groundGan": "癸",
+              "groundExtraGan": null,
+              "outGan": "己",
+              "outExtraGan": "壬",
+              "branches": [
+                "戌",
+                "亥"
+              ],
+              "wuxing": "金",
+              "emptyMarkers": []
+            }
+          ],
+          "meta": {
+            "analysisTime": "1991-04-03T01:30:00.000Z",
+            "solarTerm": "春分",
+            "xunHead": "甲寅",
+            "xunHeadGan": "戊",
+            "yearGanzhi": "辛未",
+            "monthGanzhi": "辛卯",
+            "dayGanzhi": "癸卯",
+            "hourGanzhi": "丁巳",
+            "rikong": "辰巳",
+            "shikong": "子丑",
+            "isFuyin": false,
+            "isFanyin": false,
+            "isWubuyushi": false,
+            "valueStarPalace": 6,
+            "valueDoorPalace": 8
+          }
+        },
+        "plum": {
+          "status": "ready",
+          "priceBasis": "open",
+          "priceValue": "10.00",
+          "upperNumber": 10,
+          "lowerNumber": 0,
+          "movingLine": 4,
+          "upperTrigram": "兑",
+          "lowerTrigram": "坤",
+          "original": {
+            "code": "兑坤",
+            "name": "泽地萃",
+            "words": "亨，王假有庙。利见大人，亨，利贞。用大牲吉。利有攸往。",
+            "whiteWords": "《萃》卦：祭祀，王到了宗庙。见大人有利，通顺，占问有利。用 牛祭吉。有所往有利。",
+            "picture": "泽上于地，萃。君子以除戎器，戒不虞。",
+            "whitePicture": "泽水淹地，是萃卦的卦象。君子观此卦象，以洪水横流，祸乱丛聚为戒，从而修治兵器，戒备意外的变乱。",
+            "stockSuggestion": "阴阳阳阴阴阴，有泽淹大地，洪水横流之象。用比喻政事丛杂，危机四伏。泽在地上，水聚于泥土中，滋养草木，生长茂盛。升，人气汇集，多头入市。",
+            "yaoci": "六二二爻上中：笑中生不足，内外见愁哭。云散月光辉，转祸当成福。\n　  　九四四爻中中：言语参商，波涛鼎沸。事久无伤，时间不利。\n　  　上六六爻中中：无非应有忌，未为先恐踬。路险风波事更非，要得称心须借势。\n"
+          },
+          "mutual": {
+            "code": "坤震",
+            "name": "地雷复",
+            "words": "亨。出入无疾，朋来无咎。反复其道，七日来复，利有攸往。",
+            "whiteWords": "《复》卦：通顺。出门的人不生病。赚了钱没有害。在路上来回， 七天就能来回。有所往有利。",
+            "picture": "雷在地中，复。先王以至日闭关，商旅不行，后不省方。",
+            "whitePicture": "天寒地冻，雷返归地中，往而有复，依时回归，这是复卦的卦象。先王观此卦象，取法于雷，在冬至之日关闭城门，不接纳商旅，君王也不巡视邦国",
+            "stockSuggestion": "阴阴阴 阴阴阳, 股价长时间低迷,有发动之相.主力吸筹充分,开始试盘拉升。",
+            "yaoci": "六二二爻上中：悲后笑嘻嘻，中行道最宜。所求终有望，不必皱双眉。\n　  　陆肆四爻上中：临渊放钓，清绝点埃。巨鳌随得，何用疑猜。\n　  　上六六爻下下：进步且徘徊，春风柳絮催。水边行客倦，枕畔有忧怀。\n"
+          },
+          "changed": {
+            "code": "坎坤",
+            "name": "水地比",
+            "words": "吉。原筮，元永贞，无咎。不宁方来，后夫凶。",
+            "whiteWords": "《比》卦:再嫉大通顺。占问长期无害。不愿臣服的侯国来，迟到的人凶。",
+            "picture": "地上有水，比。先王以建万国，亲诸侯。",
+            "whitePicture": "地上有水，这是比卦的卦象。先王观此卦象，取法于水附大地，地纳江河之象，封建万国，亲近诸侯。",
+            "stockSuggestion": "阴阳阴阴阴阴，水附大地，地纳江海，这是互柑依赖亲密之象，升，众星拱比，枯树开花，相互比仿,股随大盘。",
+            "yaoci": "六二二爻中中：一人去，一人来。清风明月两相猜，获得金鳞下钓台。\n  　　陆肆四爻下中：无端风雨吹春去，落尽枝头桃李花。枕畔有人歌且笑，教君心事乱如麻。\n   　上六六爻下下：喜未稳，愁已遭。大雨狂风临古木，人人尽道不坚牢。\n"
+          }
+        },
+        "patternAnalysis": {
+          "totalScore": 0,
+          "rating": "C",
+          "energyLabel": "观望(暂无核心吉格)",
+          "summary": "当前样本未识别到有效吉格。",
+          "corePatternsLabel": "",
+          "bullishSignal": false,
+          "predictedDirection": "观望",
+          "matchedPatternNames": [],
+          "hourPatternNames": [],
+          "counts": {
+            "COMPOSITE": 0,
+            "A": 0,
+            "B": 0,
+            "C": 0
+          },
+          "invalidPalaces": [
+            {
+              "palaceId": 4,
+              "palaceLabel": "巽4宫",
+              "reasons": [
+                "空亡"
+              ],
+              "topEvilPatterns": []
+            },
+            {
+              "palaceId": 8,
+              "palaceLabel": "艮8宫",
+              "reasons": [
+                "空亡"
+              ],
+              "topEvilPatterns": []
+            },
+            {
+              "palaceId": 1,
+              "palaceLabel": "坎1宫",
+              "reasons": [
+                "空亡"
+              ],
+              "topEvilPatterns": []
+            }
+          ],
+          "palaceAnnotations": [
+            {
+              "palaceIndex": 0,
+              "palacePosition": 4,
+              "palaceName": "巽",
+              "tone": "muted",
+              "isHourPalace": true,
+              "isValueDoorPalace": false,
+              "isShengDoorPalace": false,
+              "patternNames": [],
+              "patterns": [],
+              "invalidReasons": [
+                "空亡"
+              ],
+              "topEvilPatterns": []
+            },
+            {
+              "palaceIndex": 1,
+              "palacePosition": 9,
+              "palaceName": "离",
+              "tone": "none",
+              "isHourPalace": false,
+              "isValueDoorPalace": false,
+              "isShengDoorPalace": false,
+              "patternNames": [],
+              "patterns": [],
+              "invalidReasons": [],
+              "topEvilPatterns": []
+            },
+            {
+              "palaceIndex": 2,
+              "palacePosition": 2,
+              "palaceName": "坤",
+              "tone": "none",
+              "isHourPalace": false,
+              "isValueDoorPalace": false,
+              "isShengDoorPalace": true,
+              "patternNames": [],
+              "patterns": [],
+              "invalidReasons": [],
+              "topEvilPatterns": []
+            },
+            {
+              "palaceIndex": 3,
+              "palacePosition": 3,
+              "palaceName": "震",
+              "tone": "none",
+              "isHourPalace": false,
+              "isValueDoorPalace": false,
+              "isShengDoorPalace": false,
+              "patternNames": [],
+              "patterns": [],
+              "invalidReasons": [],
+              "topEvilPatterns": []
+            },
+            {
+              "palaceIndex": 4,
+              "palacePosition": 5,
+              "palaceName": "中",
+              "tone": "none",
+              "isHourPalace": false,
+              "isValueDoorPalace": false,
+              "isShengDoorPalace": false,
+              "patternNames": [],
+              "patterns": [],
+              "invalidReasons": [],
+              "topEvilPatterns": []
+            },
+            {
+              "palaceIndex": 5,
+              "palacePosition": 7,
+              "palaceName": "兑",
+              "tone": "none",
+              "isHourPalace": false,
+              "isValueDoorPalace": false,
+              "isShengDoorPalace": false,
+              "patternNames": [],
+              "patterns": [],
+              "invalidReasons": [],
+              "topEvilPatterns": []
+            },
+            {
+              "palaceIndex": 6,
+              "palacePosition": 8,
+              "palaceName": "艮",
+              "tone": "muted",
+              "isHourPalace": false,
+              "isValueDoorPalace": true,
+              "isShengDoorPalace": false,
+              "patternNames": [],
+              "patterns": [],
+              "invalidReasons": [
+                "空亡"
+              ],
+              "topEvilPatterns": []
+            },
+            {
+              "palaceIndex": 7,
+              "palacePosition": 1,
+              "palaceName": "坎",
+              "tone": "muted",
+              "isHourPalace": false,
+              "isValueDoorPalace": false,
+              "isShengDoorPalace": false,
+              "patternNames": [],
+              "patterns": [],
+              "invalidReasons": [
+                "空亡"
+              ],
+              "topEvilPatterns": []
+            },
+            {
+              "palaceIndex": 8,
+              "palacePosition": 6,
+              "palaceName": "乾",
+              "tone": "none",
+              "isHourPalace": false,
+              "isValueDoorPalace": false,
+              "isShengDoorPalace": false,
+              "patternNames": [],
+              "patterns": [],
+              "invalidReasons": [],
+              "topEvilPatterns": []
+            }
+          ]
+        },
+        "deepDiagnosis": {
+          "basis": {
+            "stockCode": "000001",
+            "stockName": "平安银行",
+            "analysisTime": "1991-04-03T01:30:00.000Z",
+            "chartBasis": "listing_time",
+            "generatedAt": "2026-07-11T00:00:00.000Z",
+            "yearGanzhi": "辛未",
+            "monthGanzhi": "辛卯",
+            "dayGanzhi": "癸卯",
+            "hourGanzhi": "丁巳"
+          },
+          "coreConclusion": "此局生门落 坤2宫，对时干宫与日干宫形成承接，可列入偏多研究序列，但需行情与基本面独立确认。",
+          "action": "BUY",
+          "actionLabel": "结构偏多 / 需行情确认",
+          "successProbability": 85,
+          "confidenceBasis": "heuristic_rule_score",
+          "actionBasis": "structural_research_label",
+          "riskLevel": "低",
+          "firstImpression": "全局不伏吟，局面仍有转圜空间；未见反吟，剧烈翻转概率相对有限；不属五不遇时，执行层阻力略轻；日空 辰巳、时空 子丑",
+          "globalPattern": {
+            "isFuyin": false,
+            "isFanyin": false,
+            "isWubuyushi": false,
+            "rikong": "辰巳",
+            "shikong": "子丑",
+            "summary": "全局不伏吟，局面仍有转圜空间；未见反吟，剧烈翻转概率相对有限；不属五不遇时，执行层阻力略轻；日空 辰巳、时空 子丑。"
+          },
+          "useShen": [
+            {
+              "kind": "dayStem",
+              "label": "日干",
+              "value": "癸",
+              "palacePosition": 9,
+              "palaceName": "离",
+              "direction": "正南",
+              "summary": "日干癸 落 离9宫，宫内为 天冲星 / 休门 / 玄武。"
+            },
+            {
+              "kind": "hourStem",
+              "label": "时干",
+              "value": "丁",
+              "palacePosition": 4,
+              "palaceName": "巽",
+              "direction": "东南",
+              "summary": "时干丁 落 巽4宫，宫内为 天任星 / 开门 / 白虎，并带 日空。"
+            },
+            {
+              "kind": "shengDoor",
+              "label": "核心用神",
+              "value": "生门",
+              "palacePosition": 2,
+              "palaceName": "坤",
+              "direction": "西南",
+              "summary": "核心用神生门 落 坤2宫，宫内为 天辅星 / 生门 / 九地。"
+            },
+            {
+              "kind": "valueDoor",
+              "label": "值使门",
+              "value": "死门",
+              "palacePosition": 8,
+              "palaceName": "艮",
+              "direction": "东北",
+              "summary": "值使门死门 落 艮8宫，宫内为 天心星 / 死门 / 太阴，并带 时空。"
+            }
+          ],
+          "palaceReadings": [
+            {
+              "title": "生门宫",
+              "role": "利润与结果",
+              "palacePosition": 2,
+              "palaceName": "坤",
+              "skyGan": "戊",
+              "groundGan": "己",
+              "star": "天辅星",
+              "door": "生门",
+              "god": "九地",
+              "emptyMarkers": [],
+              "relationToDayStemPalace": "我生",
+              "tianShi": "天辅主助力与修复，利于消息、逻辑和资金形成共振。",
+              "diLi": "坤2宫属 土，相对日干宫为 我生。",
+              "renHe": "生门主利润与增量，是本次求财判断的核心用神。",
+              "shenZhu": "九地主沉稳与承托，利低位筑底和消化。",
+              "stemPattern": "戊己 比和，宫内内耗较少，执行更直接。",
+              "summary": "生门宫落 坤2宫，九星、八门、八神分别为 天辅星 / 生门 / 九地，综合观感为 中性偏谨慎。"
+            },
+            {
+              "title": "日干宫",
+              "role": "投资人与本金",
+              "palacePosition": 9,
+              "palaceName": "离",
+              "skyGan": "癸",
+              "groundGan": "乙",
+              "star": "天冲星",
+              "door": "休门",
+              "god": "玄武",
+              "emptyMarkers": [],
+              "relationToDayStemPalace": "比和",
+              "tianShi": "天冲主启动与冲力，短线弹性较强但也偏急。",
+              "diLi": "离9宫属 火，相对日干宫为 比和。",
+              "renHe": "休门主修整与积蓄，利于低波段承接。",
+              "shenZhu": "玄武多暗盘与反复，容易出现拖延和假动作。",
+              "stemPattern": "癸乙 为天盘生地盘，动机能落到现实层面，更利兑现。",
+              "summary": "日干宫落 离9宫，九星、八门、八神分别为 天冲星 / 休门 / 玄武，综合观感为 有承托。"
+            },
+            {
+              "title": "时干宫",
+              "role": "当前交易事态",
+              "palacePosition": 4,
+              "palaceName": "巽",
+              "skyGan": "丁",
+              "groundGan": "辛",
+              "star": "天任星",
+              "door": "开门",
+              "god": "白虎",
+              "emptyMarkers": [
+                "日空"
+              ],
+              "relationToDayStemPalace": "生我",
+              "tianShi": "天任主承载与稳健，利于趋势延续与耐心持有。",
+              "diLi": "巽4宫属 木，相对日干宫为 生我。",
+              "renHe": "开门主开张与兑现，利于交易执行与趋势展开。 此宫同时见 日空，会削弱门象兑现度。",
+              "shenZhu": "白虎主急跌急杀或强冲回落，风险偏高。",
+              "stemPattern": "丁辛 为天盘克地盘，主动作强，但也容易过急。",
+              "summary": "时干宫落 巽4宫，九星、八门、八神分别为 天任星 / 开门 / 白虎，综合观感为 有承托。"
+            }
+          ],
+          "decisionRationale": [
+            "生门宫评分 5，时干宫评分 2，日干宫评分 2。",
+            "生门宫与时干宫关系为 我生，利润端对执行承接一般。",
+            "生门宫未直接反克时干宫，仍有转化为收益的空间。",
+            "当前不属五不遇时，执行层阻滞略轻。"
+          ],
+          "outlooks": [
+            {
+              "horizon": "短线结构",
+              "trend": "震荡",
+              "detail": "短线结构先看时干宫 巽4宫的门神组合。命盘为 开门 / 白虎，这里只表达结构倾向，不代表下一交易日预测。"
+            },
+            {
+              "horizon": "波段结构",
+              "trend": "观望",
+              "detail": "波段结构重点看值使门所在的 艮8宫，可把 第 8 个观察节点附近 作为复核节奏；若 辰巳 / 子丑 填实，再结合量价确认。"
+            },
+            {
+              "horizon": "中期结构",
+              "trend": "震荡",
+              "detail": "中期结构主要看生门宫与日干宫的生克。坤2宫若承托 离9宫，代表命盘结构相对积极；否则以反复结构理解。"
+            },
+            {
+              "horizon": "长期结构",
+              "trend": "偏多",
+              "detail": "长期结构主要受大格局影响。更适合结合节气切换和板块环境做二次验证。"
+            }
+          ],
+          "keyTimingHints": [
+            "日空为 辰巳，仅在行情与盘面结构发生变化时复核其是否填实。",
+            "时空为 子丑，应结合实时价格与量能复核，不预设节奏切换时点。",
+            "值使门落 8 宫，只把该宫的门、星、神与行情共振作为后续复核条件，不映射到具体交易日或周数。"
+          ],
+          "actionGuide": [
+            "命盘结构偏多，但必须等待行情、成交量与基本面独立确认；不能仅凭本结果建立仓位。",
+            "可重点观察 坤2宫对应的 西南 向消息、板块联动和成交量是否同步放大。",
+            "若后续出现 辰巳 填实且值使门转强，也只能作为再次研究的触发条件。",
+            "本结果仅供玄学研究与产品功能演示，不构成投资建议。"
+          ],
+          "note": "规则置信度来自显式启发式评分，不是历史胜率或收益概率；本报告是上市命盘结构研究，不替代行情、基本面与风险判断。"
+        }
+      },
+      "marketScreenItem": {
+        "stock": {
+          "code": "000001",
+          "name": "平安银行",
+          "market": "SZ",
+          "listingDate": "1991-04-03",
+          "sector": "银行"
+        },
+        "hourWindow": {
+          "stem": "丁",
+          "palaceName": "巽",
+          "position": 4,
+          "door": "开门",
+          "star": "天任星",
+          "god": "白虎"
+        },
+        "dayWindow": {
+          "stem": "癸",
+          "palaceName": "离",
+          "position": 9,
+          "door": "休门",
+          "star": "天冲星",
+          "god": "玄武"
+        },
+        "monthWindow": {
+          "stem": "辛",
+          "palaceName": "坎",
+          "position": 1,
+          "door": "景门",
+          "star": "天柱星",
+          "god": "腾蛇"
+        },
+        "patternInput": {
+          "stock_id": "000001",
+          "stock_name": "平安银行",
+          "qimen_data": {
+            "天盘干": [
+              "丁",
+              "癸",
+              "戊",
+              "己",
+              "",
+              "丙",
+              "乙",
+              "辛",
+              "庚"
+            ],
+            "天盘寄干": [
+              null,
+              null,
+              null,
+              "壬",
+              null,
+              null,
+              null,
+              null,
+              null
+            ],
+            "地盘干": [
+              "辛",
+              "乙",
+              "己",
+              "庚",
+              "",
+              "丁",
+              "丙",
+              "戊",
+              "癸"
+            ],
+            "地盘寄干": [
+              null,
+              null,
+              "壬",
+              null,
+              null,
+              null,
+              null,
+              null,
+              null
+            ],
+            "星盘": [
+              "天任",
+              "天冲",
+              "天辅",
+              "天蓬",
+              "天禽",
+              "天英",
+              "天心",
+              "天柱",
+              "天芮"
+            ],
+            "门盘": [
+              "开门",
+              "休门",
+              "生门",
+              "惊门",
+              "--",
+              "伤门",
+              "死门",
+              "景门",
+              "杜门"
+            ],
+            "神盘": [
+              "白虎",
+              "玄武",
+              "九地",
+              "六合",
+              "--",
+              "九天",
+              "太阴",
+              "腾蛇",
+              "值符"
+            ],
+            "宫位信息": [
+              {
+                "id": 4,
+                "五行": "木",
+                "八卦": "巽",
+                "状态": {
+                  "空亡": true
+                }
+              },
+              {
+                "id": 9,
+                "五行": "火",
+                "八卦": "离",
+                "状态": {
+                  "空亡": false
+                }
+              },
+              {
+                "id": 2,
+                "五行": "土",
+                "八卦": "坤",
+                "状态": {
+                  "空亡": false
+                }
+              },
+              {
+                "id": 3,
+                "五行": "木",
+                "八卦": "震",
+                "状态": {
+                  "空亡": false
+                }
+              },
+              {
+                "id": 5,
+                "五行": "土",
+                "八卦": "中",
+                "状态": {
+                  "空亡": false
+                }
+              },
+              {
+                "id": 7,
+                "五行": "金",
+                "八卦": "兑",
+                "状态": {
+                  "空亡": false
+                }
+              },
+              {
+                "id": 8,
+                "五行": "土",
+                "八卦": "艮",
+                "状态": {
+                  "空亡": true
+                }
+              },
+              {
+                "id": 1,
+                "五行": "水",
+                "八卦": "坎",
+                "状态": {
+                  "空亡": true
+                }
+              },
+              {
+                "id": 6,
+                "五行": "金",
+                "八卦": "乾",
+                "状态": {
+                  "空亡": false
+                }
+              }
+            ],
+            "值使门": "死门",
+            "全局时间": {
+              "日干支": "癸卯",
+              "时干支": "丁巳",
+              "旬首干": "戊",
+              "是否伏吟": false
+            }
+          }
+        },
+        "patternSummary": {
+          "totalScore": 0,
+          "rating": "C",
+          "energyLabel": "观望(暂无核心吉格)",
+          "summary": "当前样本未识别到有效吉格。",
+          "corePatternsLabel": "",
+          "matchedPatternNames": [],
+          "hourPatternNames": [],
+          "counts": {
+            "COMPOSITE": 0,
+            "A": 0,
+            "B": 0,
+            "C": 0
+          },
+          "bullishSignal": false,
+          "predictedDirection": "观望",
+          "isEligible": false,
+          "exclusionReason": "无 A/B 级核心动力",
+          "palacePositions": [],
+          "matches": [],
+          "invalidPalaces": [
+            {
+              "palaceId": 4,
+              "palaceLabel": "巽4宫",
+              "reasons": [
+                "空亡"
+              ],
+              "topEvilPatterns": []
+            },
+            {
+              "palaceId": 8,
+              "palaceLabel": "艮8宫",
+              "reasons": [
+                "空亡"
+              ],
+              "topEvilPatterns": []
+            },
+            {
+              "palaceId": 1,
+              "palaceLabel": "坎1宫",
+              "reasons": [
+                "空亡"
+              ],
+              "topEvilPatterns": []
+            }
+          ]
+        }
+      }
+    }
+  }
+}

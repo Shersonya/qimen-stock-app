@@ -4,7 +4,9 @@ import { NextRequest } from 'next/server';
 
 import { POST } from '@/app/api/batch-diagnosis/route';
 import { AppError } from '@/lib/errors';
+import { planBatchDiagnosisRequests } from '@/lib/batch-diagnosis-plan';
 import { batchDiagnose } from '@/lib/services/batch-diagnosis';
+import { resetApiRateLimitsForTests } from '@/lib/utils/api-guard';
 
 jest.mock('@/lib/services/batch-diagnosis');
 
@@ -20,6 +22,7 @@ function createRequest(body: unknown) {
 describe('POST /api/batch-diagnosis', () => {
   beforeEach(() => {
     mockedBatchDiagnose.mockReset();
+    resetApiRateLimitsForTests();
   });
 
   it('returns batch diagnosis results on success', async () => {
@@ -29,7 +32,7 @@ describe('POST /api/batch-diagnosis', () => {
         stockName: '平安银行',
         diagnosisTime: '2026-03-21T10:00:00.000Z',
         rating: 'A',
-        totalScore: 81,
+        totalScore: 28,
         riskLevel: '中',
         action: 'WATCH',
         actionLabel: '观察',
@@ -38,7 +41,11 @@ describe('POST /api/batch-diagnosis', () => {
       },
     ]);
 
-    const response = await POST(createRequest({ stockCodes: ['000001'], poolId: 'pool_1' }));
+    const response = await POST(createRequest({
+      stockCodes: ['000001'],
+      poolId: 'pool_1',
+      patternConfigOverride: { thresholds: { S: 35 } },
+    }));
     const body = await response.json();
 
     expect(response.status).toBe(200);
@@ -47,6 +54,7 @@ describe('POST /api/batch-diagnosis', () => {
     expect(mockedBatchDiagnose).toHaveBeenCalledWith({
       stockCodes: ['000001'],
       poolId: 'pool_1',
+      patternConfigOverride: { thresholds: { S: 35 } },
     });
   });
 
@@ -56,5 +64,26 @@ describe('POST /api/batch-diagnosis', () => {
     const response = await POST(createRequest({ stockCodes: ['000001'] }));
 
     expect(response.status).toBe(500);
+  });
+
+  it('leaves enough route quota for a full planned run after two earlier requests', async () => {
+    mockedBatchDiagnose.mockResolvedValue([]);
+    const stockCodes = Array.from(
+      { length: 100 },
+      (_unused, index) => String(index + 1).padStart(6, '0'),
+    );
+    const plan = planBatchDiagnosisRequests(stockCodes);
+
+    expect((await POST(createRequest({ stockCodes: ['600519'] }))).status).toBe(200);
+    expect((await POST(createRequest({ stockCodes: ['000001'] }))).status).toBe(200);
+
+    for (const batch of plan.batches) {
+      const response = await POST(createRequest({ stockCodes: batch }));
+
+      expect(response.status).toBe(200);
+    }
+
+    expect(plan.batches).toHaveLength(10);
+    expect((await POST(createRequest({ stockCodes: ['300750'] }))).status).toBe(429);
   });
 });

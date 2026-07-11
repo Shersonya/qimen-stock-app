@@ -135,7 +135,7 @@ describe('StrategyPageClient', () => {
     expect(screen.getByTestId('tdx-scan-panel')).toBeInTheDocument();
   });
 
-  it('loads dragon-head monitor and adds candidates into the stock pool', async () => {
+  it('loads degraded dragon-head data as observation-only and blocks pool actions', async () => {
     const user = userEvent.setup();
 
     renderInWorkbench(<StrategyPageClient demoMode mockMode="mock_degraded" />);
@@ -150,28 +150,23 @@ describe('StrategyPageClient', () => {
     expect(screen.getByTestId('dragon-head-candidates-table')).toHaveTextContent('长安汽车');
     expect(screen.getByTestId('dragon-head-candidates-table')).toHaveTextContent('严重缺失');
     expect(screen.getByTestId('dragon-head-candidates-table')).toHaveTextContent(
-      '缺失 3 项，需先人工复核',
+      '3 项关键因子不可用，需先人工复核',
     );
     expect(mockedRequestDragonHeadMonitor).toHaveBeenCalledWith(
       expect.objectContaining({ mode: 'mock_degraded' }),
     );
 
-    await user.click(
+    expect(screen.getByTestId('dragon-head-monitor-card')).toHaveTextContent(
+      '关键数据不足，仅供观察',
+    );
+    expect(
       within(screen.getByTestId('dragon-head-candidates-table')).getAllByRole('button', {
         name: '加入股票池',
-      })[0]!,
-    );
-
-    expect(await screen.findByRole('status')).toHaveTextContent('已将 1 只股票加入');
-    expect(getActivePool()?.stocks).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          stockCode: '000625',
-          addReason: 'dragon_head',
-          addDate: '2026-03-21',
-        }),
-      ]),
-    );
+      })[0],
+    ).toBeDisabled();
+    expect(
+      (getActivePool()?.stocks ?? []).some((stock) => stock.stockCode === '000625'),
+    ).toBe(false);
   });
 
   it('shows disabled pool reasons when dragon-head circuit breaker is active', async () => {
@@ -185,6 +180,93 @@ describe('StrategyPageClient', () => {
     expect(screen.getByTestId('dragon-head-candidates-table')).toHaveTextContent(
       '熔断生效，暂停 AI 入池建议',
     );
+    expect(
+      within(screen.getByTestId('dragon-head-candidates-table')).getAllByRole('button', {
+        name: '加入股票池',
+      })[0],
+    ).toBeDisabled();
+  });
+
+  it('renders unavailable decision metrics and keeps observation candidates non-executable', async () => {
+    const user = userEvent.setup();
+    const baseMonitor = getDemoDragonHeadMonitorResponse('mock_degraded');
+    const baseCandidates = getDemoDragonHeadCandidatesResponse('mock_degraded');
+    const decisionMetricStatus = [
+      {
+        key: 'maxBoardHeight' as const,
+        label: '市场最高连板高度',
+        value: null,
+        available: false,
+        source: 'limit_up_30d_activity_only',
+        degradedReason: '近 30 日累计涨停次数不等于连续板高度。',
+      },
+    ];
+
+    mockedRequestDragonHeadMonitor.mockResolvedValueOnce({
+      ...baseMonitor,
+      aiAdviceEnabled: false,
+      summary: '关键决策数据不足，候选仅供观察。',
+      trendSwitch: {
+        ...baseMonitor.trendSwitch,
+        instruction: 'UNAVAILABLE',
+        newThemeFirstBoardCount: null,
+        oldLeaderWeakDays: null,
+        topBoardStrength: null,
+        themeTurnoverGrowthPct: null,
+        evaluable: false,
+        missingMetrics: ['newThemeFirstBoardCount', 'oldLeaderWeakDays'],
+      },
+      circuitBreaker: {
+        triggered: false,
+        reasons: [],
+        evaluable: false,
+        missingMetrics: [
+          'limitDownCount',
+          'yesterdayLimitUpAvgReturn',
+          'maxBoardHeight',
+        ],
+        metrics: {
+          limitDownCount: null,
+          yesterdayLimitUpAvgReturn: null,
+          maxBoardHeight: null,
+        },
+      },
+      newTheme: {
+        ...baseMonitor.newTheme,
+        firstBoardCount: null,
+      },
+      oldTheme: {
+        ...baseMonitor.oldTheme,
+        weakDays: null,
+      },
+      topBoard: {
+        label: '连续板数据不可用',
+        strength: null,
+      },
+      decisionMetricStatus,
+    });
+    mockedRequestDragonHeadCandidates.mockResolvedValueOnce({
+      ...baseCandidates,
+      aiAdviceEnabled: false,
+      decisionMetricStatus,
+      items: baseCandidates.items.map((item) => ({
+        ...item,
+        canAddToPool: false,
+        isTopBoard: false,
+        reviewFlags: [...item.reviewFlags, '关键决策数据不足，仅供观察'],
+      })),
+    });
+
+    renderInWorkbench(<StrategyPageClient />);
+    await user.click(screen.getByRole('button', { name: '加载龙头候选' }));
+
+    expect(await screen.findByTestId('dragon-head-monitor-card')).toHaveTextContent(
+      '关键数据不足，仅供观察',
+    );
+    expect(screen.getByTestId('dragon-head-decision-metrics')).toHaveTextContent(
+      '近 30 日累计涨停次数不等于连续板高度',
+    );
+    expect(screen.getByTestId('dragon-head-position-card')).toHaveTextContent('不可用');
     expect(
       within(screen.getByTestId('dragon-head-candidates-table')).getAllByRole('button', {
         name: '加入股票池',

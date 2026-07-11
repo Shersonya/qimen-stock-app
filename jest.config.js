@@ -19,6 +19,14 @@ const customJestConfig = {
     'api/**/*.{ts,tsx}',
     '!**/*.d.ts',
   ],
+  coverageThreshold: {
+    global: {
+      branches: 60,
+      functions: 70,
+      lines: 75,
+      statements: 75,
+    },
+  },
 };
 
 module.exports = createJestConfig(customJestConfig);

@@ -12,6 +12,7 @@ import {
   getDemoMarketScreenResponse,
   getDemoQimenResponse,
 } from '@/lib/demo-fixtures';
+import { createDefaultWorkspaceSettings } from '@/lib/workspace-settings';
 import { renderInWorkbench } from '@/tests/ui/render-workbench';
 
 const mockPush = jest.fn();
@@ -31,6 +32,28 @@ jest.mock('@/lib/client-api', () => ({
 const mockedRequestMarketDashboard = jest.mocked(requestMarketDashboard);
 const mockedRequestMarketScreen = jest.mocked(requestMarketScreen);
 const mockedRequestQimenAnalysis = jest.mocked(requestQimenAnalysis);
+
+function getDemoScreenCase() {
+  const response = getDemoMarketScreenResponse();
+  const item = response.items[0];
+
+  if (!item) {
+    throw new Error('Demo 筛选 fixture 至少需要一只股票。');
+  }
+
+  const qimenResponse = getDemoQimenResponse(item.stock.code);
+  const primaryMatch = item.patternSummary?.matches[0];
+
+  return {
+    response,
+    item,
+    qimenResponse,
+    primaryMatch,
+    corePatternLabel: item.patternSummary?.corePatternsLabel || '--',
+    corePatternTitle:
+      primaryMatch?.meaning ?? item.patternSummary?.summary ?? '当前暂无说明',
+  };
+}
 
 function createDeferredPromise<T>() {
   let resolve!: (value: T) => void;
@@ -76,6 +99,13 @@ describe('ScreenPageClient', () => {
 
   it('supports primary hotkey search, result highlighting, preview drawer, and deep diagnosis links', async () => {
     const user = userEvent.setup();
+    const demo = getDemoScreenCase();
+    const rating = demo.item.patternSummary?.rating ?? 'C';
+    const expectedRatingBackground =
+      createDefaultWorkspaceSettings().visual.ratingColors[rating];
+
+    mockedRequestMarketScreen.mockResolvedValueOnce(demo.response);
+    mockedRequestQimenAnalysis.mockResolvedValueOnce(demo.qimenResponse);
 
     renderInWorkbench(<ScreenPageClient />);
 
@@ -85,32 +115,55 @@ describe('ScreenPageClient', () => {
     expect(mockedRequestMarketScreen).toHaveBeenCalledTimes(1);
 
     const resultRow = screen
-      .getByText('000001 / 平安银行')
+      .getByText(`${demo.item.stock.code} / ${demo.item.stock.name}`)
       .closest('[role="row"]');
 
-    expect(resultRow).toHaveStyle({
-      background:
-        'linear-gradient(135deg, rgba(211, 176, 92, 0.36), rgba(113, 85, 26, 0.16))',
-    });
+    if (!(resultRow instanceof HTMLElement)) {
+      throw new Error('Demo 筛选结果行未渲染。');
+    }
+
+    expect(within(resultRow).getByText(rating)).toBeInTheDocument();
+    expect(resultRow).toHaveStyle({ background: expectedRatingBackground });
 
     const corePatternButton = screen.getByRole('button', {
-      name: '[COMPOSITE]真诈格(离9宫)、[A]青龙返首(坎1宫)',
+      name: demo.corePatternLabel,
     });
 
-    expect(corePatternButton).toHaveAttribute(
-      'title',
-      '主力资金在利好驱动下入场，短期动能强劲。',
-    );
+    expect(corePatternButton).toHaveAttribute('title', demo.corePatternTitle);
 
     await user.click(corePatternButton);
 
-    expect(await screen.findByRole('dialog')).toHaveTextContent('看图筛选');
+    const dialog = await screen.findByRole('dialog');
+
+    expect(dialog).toHaveTextContent('看图筛选');
     expect(mockedRequestQimenAnalysis).toHaveBeenCalledWith(
-      expect.objectContaining({ stockCode: '000001' }),
+      expect.objectContaining({ stockCode: demo.item.stock.code }),
     );
     expect(
       await screen.findByText(/当前高亮宫位会与点击的核心吉格保持同步/),
     ).toBeInTheDocument();
+
+    const desktopPalaceCards = within(dialog).getAllByTestId('qimen-palace');
+
+    if (demo.primaryMatch) {
+      const expectedPalace = demo.qimenResponse.qimen.palaces.find(
+        (palace) => palace.position === demo.primaryMatch?.palaceId,
+      );
+
+      if (!expectedPalace) {
+        throw new Error('Demo 核心格局宫位与排盘 fixture 不一致。');
+      }
+
+      const highlightedCard = desktopPalaceCards.find(
+        (card) => card.getAttribute('aria-label') === `${expectedPalace.name}宫 ${expectedPalace.star}`,
+      );
+
+      expect(highlightedCard).toHaveAttribute('aria-pressed', 'true');
+    } else {
+      expect(
+        desktopPalaceCards.every((card) => card.getAttribute('aria-pressed') === 'false'),
+      ).toBe(true);
+    }
 
     fireEvent.keyDown(window, { key: 'Escape' });
 
@@ -135,6 +188,10 @@ describe('ScreenPageClient', () => {
 
   it('renders mobile result cards and the mobile palace explorer preview', async () => {
     const user = userEvent.setup();
+    const demo = getDemoScreenCase();
+
+    mockedRequestMarketScreen.mockResolvedValueOnce(demo.response);
+    mockedRequestQimenAnalysis.mockResolvedValueOnce(demo.qimenResponse);
 
     mockMatchMedia(true);
     renderInWorkbench(<ScreenPageClient />);
@@ -148,7 +205,7 @@ describe('ScreenPageClient', () => {
     );
 
     const corePatternButton = screen.getByRole('button', {
-      name: '[COMPOSITE]真诈格(离9宫)、[A]青龙返首(坎1宫)',
+      name: demo.corePatternLabel,
     });
 
     await user.click(corePatternButton);
@@ -157,11 +214,50 @@ describe('ScreenPageClient', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent(
       '当前高亮宫位会与点击的核心吉格保持同步',
     );
+
+    const targetAnnotation =
+      demo.qimenResponse.patternAnalysis.palaceAnnotations.find(
+        (annotation) => annotation.patternNames.length > 0,
+      ) ??
+      demo.qimenResponse.patternAnalysis.palaceAnnotations.find(
+        (annotation) => annotation.invalidReasons.length > 0,
+      ) ??
+      demo.qimenResponse.patternAnalysis.palaceAnnotations[0];
+
+    if (!targetAnnotation) {
+      throw new Error('Demo 排盘 fixture 至少需要一个宫位注释。');
+    }
+
+    const targetPalaceIndex = demo.qimenResponse.qimen.palaces.findIndex(
+      (palace) => palace.position === targetAnnotation.palacePosition,
+    );
+    const mobilePalaceCards = screen.getAllByTestId('screen-preview-mobile-palace');
+    const targetPalaceCard = mobilePalaceCards[targetPalaceIndex];
+
+    if (!targetPalaceCard) {
+      throw new Error('Demo 排盘宫位与移动端九宫卡片未对齐。');
+    }
+
+    await user.click(targetPalaceCard);
+
+    expect(targetPalaceCard).toHaveAttribute('aria-pressed', 'true');
+    const detailCard = screen.getByTestId('screen-preview-mobile-detail-card');
+    for (const patternName of targetAnnotation.patternNames) {
+      expect(within(detailCard).getByRole('button', { name: patternName })).toBeInTheDocument();
+    }
+    if (targetAnnotation.invalidReasons.length > 0) {
+      expect(detailCard).toHaveTextContent(
+        `失效: ${targetAnnotation.invalidReasons.join('/')}`,
+      );
+    }
   });
 
   it('shows estimated progress while loading the mobile preview board', async () => {
     const user = userEvent.setup();
+    const demo = getDemoScreenCase();
     const deferred = createDeferredPromise<ReturnType<typeof getDemoQimenResponse>>();
+
+    mockedRequestMarketScreen.mockResolvedValueOnce(demo.response);
 
     mockMatchMedia(true);
     mockedRequestQimenAnalysis.mockReturnValueOnce(
@@ -174,14 +270,14 @@ describe('ScreenPageClient', () => {
     expect(await screen.findByTestId('screen-result-mobile-list')).toBeInTheDocument();
 
     const corePatternButton = screen.getByRole('button', {
-      name: '[COMPOSITE]真诈格(离9宫)、[A]青龙返首(坎1宫)',
+      name: demo.corePatternLabel,
     });
 
     await user.click(corePatternButton);
 
     expect(await screen.findByTestId('screen-preview-progress')).toHaveTextContent('预计 1-3 秒');
 
-    deferred.resolve(getDemoQimenResponse('000001'));
+    deferred.resolve(demo.qimenResponse);
 
     expect(await screen.findByTestId('screen-preview-mobile-layout')).toBeInTheDocument();
   });

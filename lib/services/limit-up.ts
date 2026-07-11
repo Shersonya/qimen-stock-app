@@ -7,6 +7,7 @@ import { getBundledLimitUpSnapshot } from '@/lib/fallback-data/limit-up';
 import { isStStockName } from '@/lib/services/stock-data';
 import { getStockDailyHistory } from '@/lib/services/stock-history';
 import { mapWithConcurrency } from '@/lib/utils/async';
+import { fetchWithTimeout } from '@/lib/utils/fetch';
 import {
   getShanghaiDateString,
   shiftDateString,
@@ -383,7 +384,7 @@ async function fetchLimitUpPoolPage(date: string, pageIndex: number) {
     sort: 'fbt:asc',
     date: compactDate,
   });
-  const response = await fetch(`${LIMIT_UP_POOL_ENDPOINT}?${params.toString()}`, {
+  const response = await fetchWithTimeout(`${LIMIT_UP_POOL_ENDPOINT}?${params.toString()}`, {
     cache: 'no-store',
     headers: {
       accept: 'application/json,text/plain,*/*',

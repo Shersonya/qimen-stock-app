@@ -6,6 +6,15 @@ module.exports = [
   ...nextCoreWebVitals,
   ...nextTypeScript,
   {
-    ignores: ['.next/**', 'coverage/**', 'node_modules/**'],
+    ignores: [
+      '.next/**',
+      '.edgeone/**',
+      '.playwright-cli/**',
+      '.swc/**',
+      '.tef_dist/**',
+      'coverage/**',
+      'node_modules/**',
+      'output/**',
+    ],
   },
 ];

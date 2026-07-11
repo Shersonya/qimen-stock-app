@@ -2,6 +2,7 @@ import type { LimitUpStock } from '@/lib/contracts/strategy';
 import payload from '@/data/limit-up-fallback.generated.json';
 
 export type BundledLimitUpSnapshot = {
+  source: 'live';
   generatedAt: string;
   filterDate: string;
   lookbackDays: number;

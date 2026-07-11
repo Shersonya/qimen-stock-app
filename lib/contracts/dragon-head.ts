@@ -20,6 +20,26 @@ export type DragonHeadProviderStatus = {
   degradedReason?: string;
 };
 
+export type DragonHeadDecisionMetricKey =
+  | 'newThemeFirstBoardCount'
+  | 'newThemeAverageStrength'
+  | 'oldLeaderStrength'
+  | 'oldLeaderWeakDays'
+  | 'topBoardStrength'
+  | 'themeTurnoverGrowthPct'
+  | 'limitDownCount'
+  | 'yesterdayLimitUpAvgReturn'
+  | 'maxBoardHeight';
+
+export type DragonHeadDecisionMetricStatus = {
+  key: DragonHeadDecisionMetricKey;
+  label: string;
+  value: number | null;
+  available: boolean;
+  source: string;
+  degradedReason?: string;
+};
+
 export type DragonHeadFactorKey =
   | 'volumeRatio'
   | 'speed10m'
@@ -53,10 +73,12 @@ export type PositionAllocationResult = {
   oldCorePercent: number;
   topBoardPercent: number;
   forcedFlat: boolean;
+  dataComplete?: boolean;
   reason: string;
 };
 
 export type TrendSwitchInstruction =
+  | 'UNAVAILABLE'
   | 'STAY'
   | 'HOLD_NEW'
   | 'SWITCH_OLD'
@@ -64,25 +86,29 @@ export type TrendSwitchInstruction =
 
 export type TrendSwitchState = {
   instruction: TrendSwitchInstruction;
-  newThemeFirstBoardCount: number;
-  newThemeAverageStrength: number;
-  oldLeaderStrength: number;
-  oldLeaderWeakDays: number;
-  topBoardStrength: number;
-  themeTurnoverGrowthPct: number;
+  newThemeFirstBoardCount: number | null;
+  newThemeAverageStrength: number | null;
+  oldLeaderStrength: number | null;
+  oldLeaderWeakDays: number | null;
+  topBoardStrength: number | null;
+  themeTurnoverGrowthPct: number | null;
+  evaluable?: boolean;
+  missingMetrics?: DragonHeadDecisionMetricKey[];
   summary: string;
 };
 
 export type DragonHeadCircuitBreakerMetrics = {
-  limitDownCount: number;
-  yesterdayLimitUpAvgReturn: number;
-  maxBoardHeight: number;
+  limitDownCount: number | null;
+  yesterdayLimitUpAvgReturn: number | null;
+  maxBoardHeight: number | null;
 };
 
 export type DragonHeadCircuitBreakerStatus = {
   triggered: boolean;
   reasons: string[];
   metrics: DragonHeadCircuitBreakerMetrics;
+  evaluable?: boolean;
+  missingMetrics?: DragonHeadDecisionMetricKey[];
 };
 
 export type DragonHeadCandidate = {
@@ -112,19 +138,20 @@ export type DragonHeadMonitorResponse = {
   circuitBreaker: DragonHeadCircuitBreakerStatus;
   newTheme: {
     label: string;
-    averageStrength: number;
-    firstBoardCount: number;
+    averageStrength: number | null;
+    firstBoardCount: number | null;
   };
   oldTheme: {
     label: string;
-    leaderStrength: number;
-    weakDays: number;
+    leaderStrength: number | null;
+    weakDays: number | null;
   };
   topBoard: {
     label: string;
-    strength: number;
+    strength: number | null;
   };
   sourceStatus: DragonHeadProviderStatus[];
+  decisionMetricStatus?: DragonHeadDecisionMetricStatus[];
   manualReviewChecklist: string[];
 };
 
@@ -135,6 +162,7 @@ export type DragonHeadCandidatesResponse = {
   summary: string;
   items: DragonHeadCandidate[];
   sourceStatus: DragonHeadProviderStatus[];
+  decisionMetricStatus?: DragonHeadDecisionMetricStatus[];
   manualReviewChecklist: string[];
 };
 

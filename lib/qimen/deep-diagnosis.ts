@@ -391,7 +391,7 @@ function buildDecision(
   const bullishProbability = clamp(50 + bullishScore * 3, 15, 85);
 
   let action: QimenDeepDiagnosisAction = 'WATCH';
-  let actionLabel = '观望';
+  let actionLabel = '中性观察 / 等待独立确认';
   let riskLevel: QimenDeepDiagnosisReport['riskLevel'] = '中';
 
   if (
@@ -402,7 +402,7 @@ function buildDecision(
     !shengDoorPalace.emptyMarkers?.length
   ) {
     action = 'BUY';
-    actionLabel = '强烈看涨 / 可考虑买入';
+    actionLabel = '结构偏多 / 需行情确认';
     riskLevel = bullishProbability >= 75 ? '低' : '中';
   } else if (
     bullishProbability <= 40 ||
@@ -411,7 +411,7 @@ function buildDecision(
     (shengDoorPalace.emptyMarkers?.includes('日空') ?? false)
   ) {
     action = 'SELL';
-    actionLabel = '不宜操作 / 可考虑卖出';
+    actionLabel = '结构偏弱 / 以回避为主';
     riskLevel = '高';
   }
 
@@ -437,7 +437,7 @@ function buildDecision(
 
   let coreConclusion = `此局生门落 ${shengDoorPalace.name}${shengDoorPalace.position}宫，`;
   if (action === 'BUY') {
-    coreConclusion += `对时干宫与日干宫形成承接，当前更偏向顺势试多。`;
+    coreConclusion += `对时干宫与日干宫形成承接，可列入偏多研究序列，但需行情与基本面独立确认。`;
   } else if (action === 'SELL') {
     coreConclusion += `对时干宫或日干宫承接不足，且风险标记偏多，当下不宜追入。`;
   } else {
@@ -463,50 +463,50 @@ function buildOutlooks(
 ): QimenDeepDiagnosisOutlook[] {
   const valueDoorPalace =
     qimen.palaces.find((item) => item.position === qimen.meta?.valueDoorPalace) ?? shengDoorPalace;
-  const weeklyWindow = `${valueDoorPalace.position}日或${valueDoorPalace.position}周附近`;
+  const rhythmWindow = `第 ${valueDoorPalace.position} 个观察节点附近`;
   const voidLabel = [qimen.meta?.rikong, qimen.meta?.shikong]
     .filter(Boolean)
     .join(' / ');
 
   return [
     {
-      horizon: '明日',
+      horizon: '短线结构',
       trend:
         getRuleScore(DOOR_RULES, hourStemPalace.door) + getRuleScore(GOD_RULES, hourStemPalace.god) >= 2
           ? '偏多'
           : getRuleScore(DOOR_RULES, hourStemPalace.door) <= -2
             ? '偏空'
             : '震荡',
-      detail: `明日先看时干宫 ${hourStemPalace.name}${hourStemPalace.position}宫的门神组合。当前为 ${hourStemPalace.door} / ${hourStemPalace.god}，更适合把它当作最直接的日内情绪风向。`,
+      detail: `短线结构先看时干宫 ${hourStemPalace.name}${hourStemPalace.position}宫的门神组合。命盘为 ${hourStemPalace.door} / ${hourStemPalace.god}，这里只表达结构倾向，不代表下一交易日预测。`,
     },
     {
-      horizon: '一周',
+      horizon: '波段结构',
       trend:
         valueDoorPalace.emptyMarkers && valueDoorPalace.emptyMarkers.length > 0
           ? '观望'
           : getRuleScore(DOOR_RULES, valueDoorPalace.door) >= 2
             ? '偏多'
             : '震荡',
-      detail: `一周维度重点看值使门所在的 ${valueDoorPalace.name}${valueDoorPalace.position}宫，按当前盘势更容易在 ${weeklyWindow} 出现节奏变化；若 ${voidLabel} 填实，变化会更明显。`,
+      detail: `波段结构重点看值使门所在的 ${valueDoorPalace.name}${valueDoorPalace.position}宫，可把 ${rhythmWindow} 作为复核节奏；若 ${voidLabel} 填实，再结合量价确认。`,
     },
     {
-      horizon: '一月',
+      horizon: '中期结构',
       trend:
         resolvesWithSelf(shengDoorPalace.wuxing ?? '', dayStemPalace.wuxing ?? '') &&
         !shengDoorPalace.emptyMarkers?.length
           ? '偏多'
           : '震荡',
-      detail: `一月尺度主要看生门宫与日干宫的生克。如果 ${shengDoorPalace.name}${shengDoorPalace.position}宫继续承托 ${dayStemPalace.name}${dayStemPalace.position}宫，月内更偏向震荡上修；否则仍以反复为主。`,
+      detail: `中期结构主要看生门宫与日干宫的生克。${shengDoorPalace.name}${shengDoorPalace.position}宫若承托 ${dayStemPalace.name}${dayStemPalace.position}宫，代表命盘结构相对积极；否则以反复结构理解。`,
     },
     {
-      horizon: '一季',
+      horizon: '长期结构',
       trend:
         qimen.meta?.isFuyin || qimen.meta?.isWubuyushi
           ? '震荡'
           : qimen.meta?.isFanyin
             ? '偏空'
             : '偏多',
-      detail: `一季尺度主要受大格局影响。${qimen.meta?.isFuyin ? '伏吟使节奏拉长，' : ''}${
+      detail: `长期结构主要受大格局影响。${qimen.meta?.isFuyin ? '伏吟使节奏拉长，' : ''}${
         qimen.meta?.isFanyin ? '反吟会放大拐点与波动，' : ''
       }更适合结合节气切换和板块环境做二次验证。`,
     },
@@ -521,26 +521,26 @@ function buildActionGuide(
 ) {
   if (action === 'BUY') {
     return [
-      `优先等待 ${hourStemPalace.name}${hourStemPalace.position}宫对应的短线信号先确认，再考虑分批介入，不建议一次性满仓。`,
+      `命盘结构偏多，但必须等待行情、成交量与基本面独立确认；不能仅凭本结果建立仓位。`,
       `可重点观察 ${shengDoorPalace.name}${shengDoorPalace.position}宫对应的 ${OPPOSITE_PALACE_DIRECTION[shengDoorPalace.position]} 向消息、板块联动和成交量是否同步放大。`,
-      `若后续再出现 ${qimen.meta?.rikong || '空亡'} 填实且值使门转强，可把它当作加仓确认信号。`,
+      `若后续出现 ${qimen.meta?.rikong || '空亡'} 填实且值使门转强，也只能作为再次研究的触发条件。`,
       '本结果仅供玄学研究与产品功能演示，不构成投资建议。',
     ];
   }
 
   if (action === 'SELL') {
     return [
-      '当前更适合观望或降速处理，不建议在现位追价扩仓。',
+      '命盘结构风险偏高，适合作为回避或降低研究优先级的标签，不构成卖出指令。',
       `若后续等待 ${qimen.meta?.rikong || '日空'}、${qimen.meta?.shikong || '时空'} 填实后，时干宫门神重新转强，再做二次评估。`,
-      `若必须交易，优先选择更轻仓位并设置清晰止损，避免把 ${shengDoorPalace.door} 的压力放大成实亏。`,
+      `任何交易决定仍需独立核对价格、流动性、基本面与风险预算，不能由 ${shengDoorPalace.door} 单独决定。`,
       '本结果仅供玄学研究与产品功能演示，不构成投资建议。',
     ];
   }
 
   return [
-    '以观望为主，先等利润端和执行端重新形成同向承接，再决定是否入场。',
+    '当前命盘结构以中性观察为主，先用行情与基本面验证，不据此直接入场。',
     `重点观察 ${hourStemPalace.name}${hourStemPalace.position}宫和 ${shengDoorPalace.name}${shengDoorPalace.position}宫后续是否从相克转为比和或生扶。`,
-    `若值使门在未来 ${qimen.meta?.valueDoorPalace || shengDoorPalace.position} 日/周附近转强，可再做一次深度复盘。`,
+    `若值使门所在 ${qimen.meta?.valueDoorPalace || shengDoorPalace.position} 宫的门、星、神组合在后续复核中转强，再结合行情与基本面重新评估。`,
     '本结果仅供玄学研究与产品功能演示，不构成投资建议。',
   ];
 }
@@ -549,23 +549,23 @@ function buildKeyTimingHints(qimen: QimenResult) {
   const hints = [];
 
   if (qimen.meta?.rikong) {
-    hints.push(`重点关注 ${qimen.meta.rikong} 填实时段，原先虚位更容易出现兑现或补跌。`);
+    hints.push(`日空为 ${qimen.meta.rikong}，仅在行情与盘面结构发生变化时复核其是否填实。`);
   }
 
   if (qimen.meta?.shikong) {
-    hints.push(`重点关注 ${qimen.meta.shikong} 填实时段，短线节奏可能明显切换。`);
+    hints.push(`时空为 ${qimen.meta.shikong}，应结合实时价格与量能复核，不预设节奏切换时点。`);
   }
 
   if (qimen.meta?.valueDoorPalace) {
-    hints.push(`值使门落 ${qimen.meta.valueDoorPalace} 宫，可把第 ${qimen.meta.valueDoorPalace} 个交易日 / 周附近当作节奏观察点。`);
+    hints.push(`值使门落 ${qimen.meta.valueDoorPalace} 宫，只把该宫的门、星、神与行情共振作为后续复核条件，不映射到具体交易日或周数。`);
   }
 
   if (qimen.meta?.isFanyin) {
-    hints.push('反吟在盘时，拐点来得更急，宜留意突然放量或跳空。');
+    hints.push('反吟表示结构冲突较强；复核时关注放量或跳空，但不据此预设拐点。');
   }
 
   if (qimen.meta?.isFuyin) {
-    hints.push('伏吟在盘时，确认往往慢半拍，耐心比抢跑更重要。');
+    hints.push('伏吟表示结构重复或滞涩；应等待独立数据确认，不据此预设持续周期。');
   }
 
   return hints;
@@ -574,7 +574,11 @@ function buildKeyTimingHints(qimen: QimenResult) {
 export function buildDeepDiagnosisReport(
   stock: Pick<StockListingData, 'code' | 'name'>,
   qimen: QimenResult,
+  options: {
+    chartBasis?: 'listing_time' | 'custom_time';
+  } = {},
 ): QimenDeepDiagnosisReport {
+  const chartBasis = options.chartBasis ?? 'listing_time';
   const dayStem = getStem(qimen.meta?.dayGanzhi);
   const hourStem = getStem(qimen.meta?.hourGanzhi);
   const dayStemPalace = findPalaceBySkyStem(qimen, dayStem) ?? qimen.palaces[4]!;
@@ -597,6 +601,8 @@ export function buildDeepDiagnosisReport(
       stockCode: stock.code,
       stockName: stock.name,
       analysisTime: qimen.meta?.analysisTime ?? new Date().toISOString(),
+      chartBasis,
+      generatedAt: new Date().toISOString(),
       yearGanzhi: qimen.meta?.yearGanzhi ?? '',
       monthGanzhi: qimen.meta?.monthGanzhi ?? '',
       dayGanzhi: qimen.meta?.dayGanzhi ?? '',
@@ -606,6 +612,8 @@ export function buildDeepDiagnosisReport(
     action: decision.action,
     actionLabel: decision.actionLabel,
     successProbability: decision.successProbability,
+    confidenceBasis: 'heuristic_rule_score',
+    actionBasis: 'structural_research_label',
     riskLevel: decision.riskLevel,
     firstImpression,
     globalPattern: {
@@ -632,6 +640,9 @@ export function buildDeepDiagnosisReport(
       shengDoorPalace,
       qimen,
     ),
-    note: '当前版本中的部分奇门格局判断采用显式启发式规则，适合作为风险补充层，而不是替代行情与基本面判断。',
+    note:
+      chartBasis === 'custom_time'
+        ? '规则置信度来自显式启发式评分，不是历史胜率或收益概率；本报告基于用户指定时点的奇门结构，不替代行情、基本面与风险判断。'
+        : '规则置信度来自显式启发式评分，不是历史胜率或收益概率；本报告是上市命盘结构研究，不替代行情、基本面与风险判断。',
   };
 }

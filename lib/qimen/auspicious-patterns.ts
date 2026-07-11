@@ -1,3 +1,9 @@
+import {
+  PALACE_FLAG_OPTIONS,
+  QIMEN_AUSPICIOUS_PATTERN_OPTIONS,
+  QIMEN_TOP_EVIL_PATTERN_OPTIONS,
+} from '@/lib/contracts/qimen';
+import { MAX_QIMEN_PATTERN_SCORE } from '@/lib/contracts/strategy';
 import type {
   PalaceFlag,
   QimenAuspiciousPatternName,
@@ -24,12 +30,16 @@ export type RawQimenPalaceInfo = {
 export type RawQimenTimeInfo = {
   日干支: string;
   时干支: string;
+  旬首干?: string;
   是否伏吟: boolean;
 };
 
 export type RawQimenData = {
   天盘干: string[];
+  天盘寄干?: Array<string | null>;
   地盘干: string[];
+  地盘寄干?: Array<string | null>;
+  星盘?: string[];
   门盘: string[];
   神盘: string[];
   宫位信息: RawQimenPalaceInfo[];
@@ -63,7 +73,10 @@ export type NormalizedQimenPalace = {
   八卦: string;
   五行: string;
   天盘干: string;
+  天盘寄干: string;
   地盘干: string;
+  地盘寄干: string;
+  星盘: string;
   门盘: string;
   神盘: string;
   状态: RawQimenPalaceState;
@@ -118,6 +131,7 @@ export type QimenPatternEvaluation = {
   corePatternsLabel: string;
   energyLabel: string;
   summary: string;
+  bullishUseShen?: string[];
   corePalaces: {
     timeStemPalaceId: number | null;
     valueDoorPalaceId: number | null;
@@ -223,6 +237,151 @@ export const DEFAULT_QIMEN_PATTERN_CONFIG: QimenPatternConfig = {
   patternOverrides: {},
 };
 
+const QIMEN_PATTERN_LEVELS: QimenPatternLevel[] = ['COMPOSITE', 'A', 'B', 'C'];
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(Math.max(value, min), max);
+}
+
+function normalizeWeight(value: unknown, fallback: number) {
+  const finiteValue =
+    typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+
+  return clamp(finiteValue, 0, MAX_QIMEN_PATTERN_SCORE);
+}
+
+function normalizeThresholds(value: unknown): QimenPatternThresholds {
+  const raw = isObject(value) ? value : {};
+  const defaults = DEFAULT_QIMEN_PATTERN_CONFIG.thresholds;
+  const toInteger = (candidate: unknown, fallback: number, max: number) =>
+    Math.round(
+      clamp(
+        typeof candidate === 'number' && Number.isFinite(candidate)
+          ? candidate
+          : fallback,
+        0,
+        max,
+      ),
+    );
+  const B = toInteger(raw.B, defaults.B, MAX_QIMEN_PATTERN_SCORE - 2);
+  const A = clamp(
+    toInteger(raw.A, defaults.A, MAX_QIMEN_PATTERN_SCORE - 1),
+    B + 1,
+    MAX_QIMEN_PATTERN_SCORE - 1,
+  );
+  const S = clamp(
+    toInteger(raw.S, defaults.S, MAX_QIMEN_PATTERN_SCORE),
+    A + 1,
+    MAX_QIMEN_PATTERN_SCORE,
+  );
+
+  return { S, A, B };
+}
+
+function normalizeEnumArray<TValue extends string>(
+  value: unknown,
+  allowed: readonly TValue[],
+  fallback: TValue[],
+) {
+  if (!Array.isArray(value)) {
+    return [...fallback];
+  }
+
+  return [...new Set(
+    value.filter(
+      (item): item is TValue =>
+        typeof item === 'string' && allowed.includes(item as TValue),
+    ),
+  )];
+}
+
+function normalizeStringArray(value: unknown, fallback: string[]) {
+  if (!Array.isArray(value)) {
+    return [...fallback];
+  }
+
+  return [...new Set(
+    value
+      .filter((item): item is string => typeof item === 'string')
+      .map((item) => item.trim())
+      .filter(Boolean),
+  )];
+}
+
+/**
+ * Runtime boundary for API overrides. Keep this inside the scoring layer so
+ * callers cannot bypass numeric and enum safety by skipping the settings UI.
+ */
+export function normalizeQimenPatternConfig(
+  partialConfig: QimenPatternConfigOverride = {},
+): QimenPatternConfig {
+  const rawConfig = isObject(partialConfig) ? partialConfig : {};
+  const rawWeights = isObject(rawConfig.weights) ? rawConfig.weights : {};
+  const rawOverrides = isObject(rawConfig.patternOverrides)
+    ? rawConfig.patternOverrides
+    : {};
+  const patternOverrides: QimenPatternOverrides = {};
+
+  QIMEN_AUSPICIOUS_PATTERN_OPTIONS.forEach((name) => {
+    const rawOverride = rawOverrides[name];
+
+    if (!isObject(rawOverride)) {
+      return;
+    }
+
+    const level = QIMEN_PATTERN_LEVELS.includes(
+      rawOverride.level as QimenPatternLevel,
+    )
+      ? (rawOverride.level as QimenPatternLevel)
+      : undefined;
+    const weight =
+      typeof rawOverride.weight === 'number' &&
+      Number.isFinite(rawOverride.weight)
+        ? normalizeWeight(rawOverride.weight, 0)
+        : undefined;
+
+    patternOverrides[name] = {
+      ...(typeof rawOverride.enabled === 'boolean'
+        ? { enabled: rawOverride.enabled }
+        : {}),
+      ...(level ? { level } : {}),
+      ...(weight === undefined ? {} : { weight }),
+    };
+  });
+
+  return {
+    weights: {
+      A: normalizeWeight(rawWeights.A, DEFAULT_QIMEN_PATTERN_CONFIG.weights.A),
+      B: normalizeWeight(rawWeights.B, DEFAULT_QIMEN_PATTERN_CONFIG.weights.B),
+      C: normalizeWeight(rawWeights.C, DEFAULT_QIMEN_PATTERN_CONFIG.weights.C),
+      COMPOSITE: normalizeWeight(
+        rawWeights.COMPOSITE,
+        DEFAULT_QIMEN_PATTERN_CONFIG.weights.COMPOSITE,
+      ),
+    },
+    thresholds: normalizeThresholds(rawConfig.thresholds),
+    invalidatingStates: normalizeEnumArray(
+      rawConfig.invalidatingStates,
+      PALACE_FLAG_OPTIONS,
+      DEFAULT_QIMEN_PATTERN_CONFIG.invalidatingStates,
+    ),
+    topEvilPatterns: normalizeEnumArray(
+      rawConfig.topEvilPatterns,
+      QIMEN_TOP_EVIL_PATTERN_OPTIONS,
+      DEFAULT_QIMEN_PATTERN_CONFIG.topEvilPatterns,
+    ),
+    bullishUseShen: normalizeStringArray(
+      rawConfig.bullishUseShen,
+      DEFAULT_QIMEN_PATTERN_CONFIG.bullishUseShen,
+    ),
+    patternOverrides,
+  };
+}
+
 function normalizeDoorName(value: string): string {
   const normalized = value.trim();
 
@@ -268,13 +427,18 @@ function findTimeStemPalaceId(
   timeInfo: RawQimenTimeInfo,
 ) {
   const timeStem = getGanzhiStem(timeInfo.时干支);
-  const palace = palaces.find((item) => item.天盘干 === timeStem);
+  const lookupStem = timeStem === '甲' ? timeInfo.旬首干 ?? timeStem : timeStem;
+  const palace = palaces.find(
+    (item) => item.天盘干 === lookupStem || item.天盘寄干 === lookupStem,
+  );
 
   return palace?.id ?? null;
 }
 
 function findSkyWuPalaceId(palaces: NormalizedQimenPalace[]) {
-  const palace = palaces.find((item) => item.天盘干 === '戊');
+  const palace = palaces.find(
+    (item) => item.天盘干 === '戊' || item.天盘寄干 === '戊',
+  );
 
   return palace?.id ?? null;
 }
@@ -635,6 +799,9 @@ export function normalizeQimenPatternInput(
     qimenData.地盘干.length,
     qimenData.门盘.length,
     qimenData.神盘.length,
+    ...(qimenData.天盘寄干 ? [qimenData.天盘寄干.length] : []),
+    ...(qimenData.地盘寄干 ? [qimenData.地盘寄干.length] : []),
+    ...(qimenData.星盘 ? [qimenData.星盘.length] : []),
   ];
 
   if (lists.some((value) => value !== palaceCount)) {
@@ -654,7 +821,10 @@ export function normalizeQimenPatternInput(
         八卦: meta.八卦,
         五行: meta.五行,
         天盘干: qimenData.天盘干[index] ?? '',
+        天盘寄干: qimenData.天盘寄干?.[index] ?? '',
         地盘干: qimenData.地盘干[index] ?? '',
+        地盘寄干: qimenData.地盘寄干?.[index] ?? '',
+        星盘: qimenData.星盘?.[index] ?? '',
         门盘: normalizeDoorName(qimenData.门盘[index] ?? ''),
         神盘: qimenData.神盘[index] ?? '',
         状态: meta.状态 ?? {},
@@ -669,29 +839,7 @@ export function evaluateQimenAuspiciousPatterns(
   input: RawQimenStockInput,
   partialConfig: QimenPatternConfigOverride = {},
 ): QimenPatternEvaluation {
-  const config: QimenPatternConfig = {
-    ...DEFAULT_QIMEN_PATTERN_CONFIG,
-    ...partialConfig,
-    weights: {
-      ...DEFAULT_QIMEN_PATTERN_CONFIG.weights,
-      ...partialConfig.weights,
-    },
-    thresholds: {
-      ...DEFAULT_QIMEN_PATTERN_CONFIG.thresholds,
-      ...partialConfig.thresholds,
-    },
-    invalidatingStates:
-      partialConfig.invalidatingStates ??
-      DEFAULT_QIMEN_PATTERN_CONFIG.invalidatingStates,
-    topEvilPatterns:
-      partialConfig.topEvilPatterns ?? DEFAULT_QIMEN_PATTERN_CONFIG.topEvilPatterns,
-    bullishUseShen:
-      partialConfig.bullishUseShen ?? DEFAULT_QIMEN_PATTERN_CONFIG.bullishUseShen,
-    patternOverrides: {
-      ...DEFAULT_QIMEN_PATTERN_CONFIG.patternOverrides,
-      ...partialConfig.patternOverrides,
-    },
-  };
+  const config = normalizeQimenPatternConfig(partialConfig);
   const normalized = normalizeQimenPatternInput(input);
   const context = buildPatternContext(normalized, config);
   const invalidPalaces: QimenInvalidPalace[] = [];
@@ -703,7 +851,7 @@ export function evaluateQimenAuspiciousPatterns(
       config.topEvilPatterns.includes(item as QimenTopEvilPattern),
     );
 
-    if (reasons.length > 0) {
+    if (reasons.length > 0 || topEvilPatterns.length > 0) {
       invalidPalaces.push({
         palaceId: palace.id,
         palaceLabel: formatPalaceLabel(palace),
@@ -725,8 +873,9 @@ export function evaluateQimenAuspiciousPatterns(
 
   activeMatches.sort(comparePatternMatches);
 
-  const baseScore = activeMatches.reduce((sum, item) => sum + item.weight, 0);
-  const totalScore = Math.min(baseScore, 50);
+  const rawBaseScore = activeMatches.reduce((sum, item) => sum + item.weight, 0);
+  const baseScore = Number.isFinite(rawBaseScore) ? Math.max(rawBaseScore, 0) : 0;
+  const totalScore = clamp(baseScore, 0, MAX_QIMEN_PATTERN_SCORE);
   const counts = {
     COMPOSITE: activeMatches.filter((item) => item.level === 'COMPOSITE').length,
     A: activeMatches.filter((item) => item.level === 'A').length,
@@ -753,6 +902,7 @@ export function evaluateQimenAuspiciousPatterns(
     corePatternsLabel: formatCorePatternsLabel(activeMatches),
     energyLabel: resolveEnergyLabel(activeMatches),
     summary: resolveSummary(activeMatches),
+    bullishUseShen: [...config.bullishUseShen],
     corePalaces: {
       timeStemPalaceId: context.timeStemPalaceId,
       valueDoorPalaceId: valueDoorPalace?.id ?? null,

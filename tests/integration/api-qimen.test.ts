@@ -7,7 +7,7 @@ import {
   DEFAULT_TIME_SOURCE,
   ERROR_CODES,
 } from '@/lib/contracts/qimen';
-import { POST } from '@/app/api/qimen/route';
+import { POST, parseAnalysisTime } from '@/app/api/qimen/route';
 import { AppError } from '@/lib/errors';
 import { generatePlumAnalysisFromOpenPrice } from '@/lib/plum/engine';
 import { generateQimenChart } from '@/lib/qimen/engine';
@@ -55,6 +55,18 @@ describe('POST /api/qimen', () => {
     mockedEvaluateQimenAuspiciousPatterns.mockReset();
     mockedBuildQimenPatternAnalysis.mockReset();
     mockedBuildDeepDiagnosisReport.mockReset();
+  });
+
+  it('parses an explicit ISO 8601 timestamp independently of server timezone', () => {
+    expect(
+      parseAnalysisTime('2026-07-11T09:30:00+08:00').toISOString(),
+    ).toBe('2026-07-11T01:30:00.000Z');
+  });
+
+  it('rejects calendar overflow instead of normalizing it to another day', () => {
+    expect(() =>
+      parseAnalysisTime('2026-02-31T09:30:00+08:00'),
+    ).toThrow('分析时间格式无效。');
   });
 
   it('returns stock and qimen data on success', async () => {
@@ -252,12 +264,21 @@ describe('POST /api/qimen', () => {
     const response = await POST(
       createRequest({
         stockCode: '600519',
+        analysisTime: '2026-07-11T09:30:00+08:00',
         patternConfigOverride,
       }),
     );
     const body = await response.json();
 
     expect(response.status).toBe(200);
+    expect(mockedGenerateQimenChart).toHaveBeenCalledWith(
+      new Date('2026-07-11T09:30:00+08:00'),
+    );
+    expect(mockedBuildDeepDiagnosisReport).toHaveBeenCalledWith(
+      expect.objectContaining({ code: '600519' }),
+      expect.anything(),
+      { chartBasis: 'custom_time' },
+    );
     expect(mockedEvaluateQimenAuspiciousPatterns).toHaveBeenCalledWith(
       expect.objectContaining({
         stock_id: '600519',
@@ -498,7 +519,7 @@ describe('POST /api/qimen', () => {
       },
       coreConclusion: '测试结论',
       action: 'SELL',
-      actionLabel: '不宜操作 / 可考虑卖出',
+      actionLabel: '结构偏弱 / 以回避为主',
       successProbability: 66,
       riskLevel: '高',
       firstImpression: '测试首印象',
@@ -542,6 +563,27 @@ describe('POST /api/qimen', () => {
 
     expect(response.status).toBe(400);
     expect(body.error.code).toBe(ERROR_CODES.INVALID_STOCK_CODE);
+  });
+
+  it('returns 400 before generating a chart when analysisTime omits its timezone', async () => {
+    mockedGetStockListingInfo.mockResolvedValueOnce({
+      code: '600519',
+      name: '贵州茅台',
+      market: 'SH',
+      listingDate: '2001-08-27',
+      listingTime: DEFAULT_LISTING_TIME,
+      timeSource: DEFAULT_TIME_SOURCE,
+    });
+
+    const response = await POST(
+      createRequest({ stockCode: '600519', analysisTime: '2026-07-11T09:30:00' }),
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body.error.message).toContain('带时区的 ISO 8601');
+    expect(mockedGetStockListingInfo).not.toHaveBeenCalled();
+    expect(mockedGenerateQimenChart).not.toHaveBeenCalled();
   });
 
   it('returns 400 when the upstream stock lookup reports an unsupported market', async () => {

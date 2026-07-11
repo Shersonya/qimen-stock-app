@@ -6,18 +6,15 @@ import type {
 } from '@/lib/contracts/qimen';
 import { toErrorResponse } from '@/lib/errors';
 import { screenMarketStocks } from '@/lib/services/market-screen';
+import { readGuardedJson } from '@/lib/utils/api-guard';
 
 export const runtime = 'nodejs';
 
 export async function POST(request: NextRequest) {
   try {
-    let payload: Partial<MarketScreenRequest> = {};
-
-    try {
-      payload = (await request.json()) as Partial<MarketScreenRequest>;
-    } catch {
-      payload = {};
-    }
+    const payload = await readGuardedJson<MarketScreenRequest>(request, {
+      rateLimit: { scope: 'market-screen', maxRequests: 10 },
+    });
 
     const result = await screenMarketStocks({
       filters: payload.filters,

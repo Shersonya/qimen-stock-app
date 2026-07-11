@@ -170,6 +170,39 @@ type ChinaDateParts = {
   second: number;
 };
 
+class ShanghaiWallClockDate extends Date {
+  constructor(
+    timestamp: number,
+    private readonly chinaDate: ChinaDateParts,
+  ) {
+    super(timestamp);
+  }
+
+  override getFullYear() {
+    return this.chinaDate.year;
+  }
+
+  override getMonth() {
+    return this.chinaDate.month - 1;
+  }
+
+  override getDate() {
+    return this.chinaDate.day;
+  }
+
+  override getHours() {
+    return this.chinaDate.hour;
+  }
+
+  override getMinutes() {
+    return this.chinaDate.minute;
+  }
+
+  override getSeconds() {
+    return this.chinaDate.second;
+  }
+}
+
 function getChinaDateParts(datetime: Date): ChinaDateParts {
   const formatter = new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'Asia/Shanghai',
@@ -522,10 +555,21 @@ function buildSolar(datetime: Date) {
   );
 }
 
+function toShanghaiWallClockDate(datetime: Date) {
+  const chinaDate = getChinaDateParts(datetime);
+
+  // @yhjs/dunjia reads the process-local Date getters. A Date subclass keeps
+  // those getters pinned to Shanghai wall-clock parts without constructing a
+  // potentially impossible local time (for example a DST spring-forward gap).
+  return new ShanghaiWallClockDate(datetime.getTime(), chinaDate);
+}
+
 export function generateQimenChart(datetime: Date): QimenResult {
   const solar = buildSolar(datetime);
   const lunar = solar.getLunar();
-  const vendorBoard = TimeDunjia.create({ datetime });
+  const vendorBoard = TimeDunjia.create({
+    datetime: toShanghaiWallClockDate(datetime),
+  });
   const { solarTerm, hourGanzhi, yinYang, ju } = resolveChartMeta(datetime);
   const earthPlate = buildEarthPlate(ju, yinYang);
   const { xunShou, valueStar, originPalace } = getValueStarOrigin(

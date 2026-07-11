@@ -9,6 +9,8 @@ export type BacktestSample = {
   strategyId: string;
   actualDirection: BacktestDirection;
   observedAt?: string;
+  targetAt?: string;
+  actualReturn?: number;
   context?: Record<string, unknown>;
 };
 
@@ -35,6 +37,19 @@ export type BacktestSampleResult = BacktestSample & {
   score?: number;
   note?: string;
   isHit: boolean;
+  strategyReturn?: number;
+  benchmarkReturn?: number;
+  excessReturn?: number;
+};
+
+export type BacktestReturnSummary = {
+  evaluatedReturnSamples: number;
+  averageStrategyReturn: number;
+  averageBenchmarkReturn: number;
+  averageExcessReturn: number;
+  positiveStrategySamples: number;
+  negativeStrategySamples: number;
+  flatStrategySamples: number;
 };
 
 export type BacktestGroupSummary = {
@@ -45,6 +60,7 @@ export type BacktestGroupSummary = {
   hitRate: number;
   predictedDirectionCounts: Record<BacktestDirection, number>;
   actualDirectionCounts: Record<BacktestDirection, number>;
+  returnStats: BacktestReturnSummary;
 };
 
 export type BacktestSummary = BacktestGroupSummary & {
