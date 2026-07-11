@@ -167,10 +167,10 @@ export function LimitUpPanel({
             近 30 日涨停筛选面板
           </h3>
           <p className="mt-3 max-w-3xl text-sm text-[var(--text-secondary)]">
-            这一页把回溯窗口、排除条件、排序与分页预留好，后续 issue 会把真实涨停计算和股票池联动接上。
+            回溯近期涨停活跃度，并通过板块、上市时间和风险条件缩小候选范围，结果可直接加入股票池。
           </p>
         </div>
-        <span className="mystic-chip">{demoMode ? 'Demo 模式' : 'Live API 模式'}</span>
+        <span className="mystic-chip">{demoMode ? '演示数据' : '实时筛选'}</span>
       </div>
 
       <form className="mt-6 grid gap-4 xl:grid-cols-[minmax(0,0.95fr),minmax(0,1.05fr)]" onSubmit={handleSubmit}>

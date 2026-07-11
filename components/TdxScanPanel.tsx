@@ -164,11 +164,10 @@ export function TdxScanPanel({
             策略扫描表单
           </h3>
           <p className="mt-3 max-w-3xl text-sm text-[var(--text-secondary)]">
-            当前页先提供可执行的扫描入口、分页和排序控制，后续 issue 会把完整 X_1~X_148
-            引擎结果接入这里的结果表。
+            按信号强度、均线趋势和偏离率扫描当前市场池，结果支持排序、分页和直接加入股票池。
           </p>
         </div>
-        <span className="mystic-chip">{demoMode ? 'Demo 模式' : 'Live API 模式'}</span>
+        <span className="mystic-chip">{demoMode ? '演示数据' : '实时扫描'}</span>
       </div>
 
       <form className="mt-6 grid gap-4 xl:grid-cols-[minmax(0,0.95fr),minmax(0,1.05fr)]" onSubmit={handleSubmit}>

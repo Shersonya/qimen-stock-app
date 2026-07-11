@@ -1,18 +1,78 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 
 import { useWorkspaceSettings } from '@/components/providers/WorkspaceSettingsProvider';
 import { useIsMobileViewport } from '@/components/useIsMobileViewport';
 import { QIMEN_PATTERN_LIBRARY } from '@/lib/contracts/qimen';
+import {
+  WORKSPACE_VISUAL_PRESETS,
+  type WorkspaceSettings,
+} from '@/lib/workspace-settings';
+
+function boundedNumber(value: string, minimum: number, maximum: number) {
+  const parsed = Number(value);
+
+  if (!Number.isFinite(parsed)) {
+    return minimum;
+  }
+
+  return Math.min(Math.max(parsed, minimum), maximum);
+}
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',');
 
 export function SettingsPageClient() {
-  const { exportSettings, importSettings, resetSettings, setSettings, settings } =
-    useWorkspaceSettings();
+  const {
+    exportSettings,
+    importSettings,
+    persistenceStatus,
+    resetSettings,
+    setSettings,
+    settings,
+  } = useWorkspaceSettings();
   const [transferMode, setTransferMode] = useState<'import' | 'export' | null>(null);
   const [transferValue, setTransferValue] = useState('');
   const [transferMessage, setTransferMessage] = useState<string | null>(null);
+  const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
+  const [resetBackup, setResetBackup] = useState<WorkspaceSettings | null>(null);
+  const transferCloseButtonRef = useRef<HTMLButtonElement>(null);
+  const transferDialogRef = useRef<HTMLElement>(null);
+  const transferTriggerRef = useRef<HTMLButtonElement | null>(null);
   const isMobileViewport = useIsMobileViewport();
+
+  useEffect(() => {
+    if (!transferMode) {
+      return;
+    }
+
+    const trigger = transferTriggerRef.current;
+    const sidebar = document.querySelector<HTMLElement>('[data-testid="workbench-sidebar"]');
+    const pageTitle = document.getElementById('workbench-page-title');
+    const previousBodyOverflow = document.body.style.overflow;
+
+    sidebar?.setAttribute('aria-hidden', 'true');
+    sidebar?.setAttribute('inert', '');
+    pageTitle?.setAttribute('aria-hidden', 'true');
+    document.body.style.overflow = 'hidden';
+    transferCloseButtonRef.current?.focus();
+
+    return () => {
+      sidebar?.removeAttribute('aria-hidden');
+      sidebar?.removeAttribute('inert');
+      pageTitle?.removeAttribute('aria-hidden');
+      document.body.style.overflow = previousBodyOverflow;
+      trigger?.focus({ preventScroll: true });
+      transferTriggerRef.current = null;
+    };
+  }, [transferMode]);
 
   const groupedPatterns = useMemo(() => {
     return {
@@ -22,6 +82,17 @@ export function SettingsPageClient() {
       C: QIMEN_PATTERN_LIBRARY.filter((item) => item.defaultLevel === 'C'),
     };
   }, []);
+  const activeVisualPreset = useMemo(
+    () =>
+      WORKSPACE_VISUAL_PRESETS.find(
+        (preset) => preset.visual.boardAccentColor === settings.visual.boardAccentColor,
+      ) ?? null,
+    [settings.visual.boardAccentColor],
+  );
+  const dragonWeightTotal = Object.values(settings.dragonHead.weights).reduce(
+    (sum, value) => sum + value,
+    0,
+  );
 
   function updatePattern(
     name: (typeof QIMEN_PATTERN_LIBRARY)[number]['name'],
@@ -52,37 +123,153 @@ export function SettingsPageClient() {
     });
   }
 
+  function handleConfirmReset() {
+    setResetBackup(settings);
+    resetSettings();
+    setIsResetConfirmOpen(false);
+  }
+
+  function handleUndoReset() {
+    if (!resetBackup) {
+      return;
+    }
+
+    setSettings(resetBackup);
+    setResetBackup(null);
+  }
+
+  function openTransfer(
+    mode: 'import' | 'export',
+    trigger: HTMLButtonElement,
+  ) {
+    transferTriggerRef.current = trigger;
+    setTransferMode(mode);
+    setTransferValue(mode === 'export' ? exportSettings() : '');
+    setTransferMessage(null);
+  }
+
+  function closeTransfer() {
+    setTransferMode(null);
+  }
+
+  function handleTransferDialogKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.key !== 'Tab' || !transferDialogRef.current) {
+      return;
+    }
+
+    const focusableElements = Array.from(
+      transferDialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+    ).filter((element) => !element.hidden && element.getAttribute('aria-hidden') !== 'true');
+
+    if (focusableElements.length === 0) {
+      event.preventDefault();
+      return;
+    }
+
+    const firstElement = focusableElements[0]!;
+    const lastElement = focusableElements.at(-1) ?? firstElement;
+    const activeElement = document.activeElement;
+
+    if (
+      (event.shiftKey && activeElement === firstElement) ||
+      (!event.shiftKey && activeElement === lastElement)
+    ) {
+      event.preventDefault();
+      (event.shiftKey ? lastElement : firstElement).focus();
+    }
+  }
+
   return (
     <section className="workbench-page">
-      <header className="workbench-page-header">
+      <div
+        aria-hidden={transferMode ? true : undefined}
+        data-testid="settings-page-content"
+        inert={transferMode ? true : undefined}
+      >
+        <header className="workbench-page-header">
         <div>
           <p className="mystic-section-label">系统设置</p>
           <h2>统一管理筛选、风控与可视化配置</h2>
-          <p>所有设置即时生效并自动保存到本地浏览器，请求发起时会作为可选覆盖参数一并传给后端接口。</p>
+          <p>所有设置即时生效并保存到当前设备，请求发起时会作为可选覆盖参数传给分析接口。</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button className="mystic-chip" onClick={() => {
-            setTransferMode('export');
-            setTransferValue(exportSettings());
-            setTransferMessage(null);
-          }} type="button">
+          <button
+            className="mystic-chip"
+            onClick={(event) => openTransfer('export', event.currentTarget)}
+            type="button"
+          >
             导出配置
           </button>
-          <button className="mystic-chip" onClick={() => {
-            setTransferMode('import');
-            setTransferValue('');
-            setTransferMessage(null);
-          }} type="button">
+          <button
+            className="mystic-chip"
+            onClick={(event) => openTransfer('import', event.currentTarget)}
+            type="button"
+          >
             导入配置
           </button>
-          <button className="mystic-button-secondary" onClick={resetSettings} type="button">
+          <span className="mystic-chip" role="status">
+            {persistenceStatus === 'saved'
+              ? '已保存到此设备'
+              : persistenceStatus === 'error'
+                ? '保存失败，请导出备份'
+                : '正在保存'}
+          </span>
+          <button
+            className="mystic-button-secondary"
+            onClick={() => setIsResetConfirmOpen(true)}
+            type="button"
+          >
             重置默认
           </button>
         </div>
       </header>
 
+      {isResetConfirmOpen ? (
+        <div
+          className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-300/30 bg-rose-400/10 px-4 py-4"
+          role="alert"
+        >
+          <div>
+            <strong className="text-[var(--text-primary)]">确认重置全部设置？</strong>
+            <p className="mt-1 text-sm text-[var(--text-secondary)]">
+              当前配置会被默认值替换，完成后仍可撤销一次。
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <button className="mystic-button-secondary" onClick={() => setIsResetConfirmOpen(false)} type="button">
+              取消
+            </button>
+            <button className="mystic-button-danger" onClick={handleConfirmReset} type="button">
+              确认重置
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {resetBackup ? (
+        <div
+          className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300/30 bg-amber-300/10 px-4 py-3 text-sm text-[var(--text-primary)]"
+          role="status"
+        >
+          <span>设置已恢复为默认值。</span>
+          <button className="mystic-chip" onClick={handleUndoReset} type="button">
+            撤销重置
+          </button>
+        </div>
+      ) : null}
+
+      <nav
+        aria-label="设置分区"
+        className="workbench-card mt-6 flex flex-wrap gap-2"
+      >
+        <a className="mystic-chip" href="#settings-patterns">吉格权重</a>
+        <a className="mystic-chip" href="#settings-risk">风控默认值</a>
+        <a className="mystic-chip" href="#settings-visual">视觉主题</a>
+        <a className="mystic-chip" href="#settings-dragon">龙头策略</a>
+      </nav>
+
       <div className="mt-6 space-y-6">
-        <section className="workbench-card" data-testid="settings-pattern-table">
+        <section className="workbench-card" data-testid="settings-pattern-table" id="settings-patterns">
           <p className="mystic-section-label">吉格权重配置</p>
           <h3 className="mt-2 text-2xl font-semibold text-[var(--text-primary)]">
             启用、权重与所属等级
@@ -151,11 +338,14 @@ export function SettingsPageClient() {
                             <input
                               className="mystic-input workbench-mini-input"
                               inputMode="numeric"
+                              max={50}
+                              min={0}
                               onChange={(event) =>
                                 updatePattern(item.name, {
-                                  weight: Number(event.target.value) || 0,
+                                  weight: boundedNumber(event.target.value, 0, 50),
                                 })
                               }
+                              step={1}
                               type="number"
                               value={settings.patternMap[item.name].weight}
                             />
@@ -247,11 +437,14 @@ export function SettingsPageClient() {
                               <input
                                 className="mystic-input workbench-mini-input"
                                 inputMode="numeric"
+                                max={50}
+                                min={0}
                                 onChange={(event) =>
                                   updatePattern(item.name, {
-                                    weight: Number(event.target.value) || 0,
+                                    weight: boundedNumber(event.target.value, 0, 50),
                                   })
                                 }
+                                step={1}
                                 type="number"
                                 value={settings.patternMap[item.name].weight}
                               />
@@ -288,7 +481,7 @@ export function SettingsPageClient() {
           )}
         </section>
 
-        <section className="workbench-card" data-testid="settings-risk-panel">
+        <section className="workbench-card" data-testid="settings-risk-panel" id="settings-risk">
           <p className="mystic-section-label">风控规则配置</p>
           <div className="mt-5 grid gap-4 xl:grid-cols-2">
             <article className="workbench-card workbench-subcard">
@@ -474,36 +667,47 @@ export function SettingsPageClient() {
           </div>
         </section>
 
-        <section className="workbench-card" data-testid="settings-visual-panel">
+        <section className="workbench-card" data-testid="settings-visual-panel" id="settings-visual">
           <p className="mystic-section-label">可视化设置</p>
           <div className="mt-5 grid gap-4 xl:grid-cols-2">
             <article className="workbench-card workbench-subcard">
-              <h3 className="text-xl font-semibold text-[var(--text-primary)]">评级高亮颜色</h3>
-              <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                {(['S', 'A', 'B', 'C'] as const).map((rating) => (
-                  <label className="block" key={rating}>
-                    <span className="mb-2 block text-sm text-[var(--text-secondary)]">
-                      {rating} 级背景
-                    </span>
-                    <input
-                      className="mystic-input"
-                      onChange={(event) =>
-                        setSettings({
-                          ...settings,
-                          visual: {
-                            ...settings.visual,
-                            ratingColors: {
-                              ...settings.visual.ratingColors,
-                              [rating]: event.target.value,
-                            },
-                          },
-                        })
-                      }
-                      type="text"
-                      value={settings.visual.ratingColors[rating]}
-                    />
-                  </label>
+              <h3 className="text-xl font-semibold text-[var(--text-primary)]">安全主题预设</h3>
+              <p className="mt-2 text-sm leading-6 text-[var(--text-secondary)]">
+                预设已经过深色界面对比度约束，不再需要直接填写 CSS。
+              </p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {WORKSPACE_VISUAL_PRESETS.map((preset) => (
+                  <button
+                    aria-pressed={activeVisualPreset?.id === preset.id}
+                    className={`workbench-pill-toggle ${activeVisualPreset?.id === preset.id ? 'is-active' : ''}`}
+                    key={preset.id}
+                    onClick={() =>
+                      setSettings({
+                        ...settings,
+                        visual: {
+                          ...preset.visual,
+                          ratingColors: { ...preset.visual.ratingColors },
+                        },
+                      })
+                    }
+                    type="button"
+                  >
+                    {preset.label}
+                  </button>
                 ))}
+              </div>
+              <div
+                className="mt-5 rounded-2xl border border-white/10 p-4"
+                data-testid="settings-visual-preview"
+                style={{ background: settings.visual.ratingColors.S }}
+              >
+                <p className="mystic-section-label">实时预览</p>
+                <strong className="mt-2 block text-xl text-[var(--text-primary)]">
+                  {activeVisualPreset?.label ?? '自定义强调色'}
+                </strong>
+                <p className="mt-2 text-sm text-[var(--text-secondary)]">
+                  S 级样本 · 规则评分 42/50
+                </p>
               </div>
             </article>
 
@@ -515,7 +719,8 @@ export function SettingsPageClient() {
                     盘图强调色
                   </span>
                   <input
-                    className="mystic-input"
+                    aria-label="盘图强调色"
+                    className="h-14 w-full rounded-xl border border-white/15 bg-transparent p-2"
                     onChange={(event) =>
                       setSettings({
                         ...settings,
@@ -525,7 +730,7 @@ export function SettingsPageClient() {
                         },
                       })
                     }
-                    type="text"
+                    type="color"
                     value={settings.visual.boardAccentColor}
                   />
                 </label>
@@ -549,9 +754,9 @@ export function SettingsPageClient() {
                     }
                     value={settings.visual.boardStyle}
                   >
-                    <option value="focused">Focused</option>
-                    <option value="dense">Dense</option>
-                    <option value="minimal">Minimal</option>
+                    <option value="focused">聚焦</option>
+                    <option value="dense">紧凑</option>
+                    <option value="minimal">极简</option>
                   </select>
                 </label>
               </div>
@@ -559,11 +764,14 @@ export function SettingsPageClient() {
           </div>
         </section>
 
-        <section className="workbench-card" data-testid="settings-dragon-head-panel">
+        <section className="workbench-card" data-testid="settings-dragon-head-panel" id="settings-dragon">
           <p className="mystic-section-label">龙头博弈配置</p>
           <div className="mt-5 grid gap-4 xl:grid-cols-2">
             <article className="workbench-card workbench-subcard">
               <h3 className="text-xl font-semibold text-[var(--text-primary)]">强度权重</h3>
+              <p className="mt-2 text-sm text-[var(--text-secondary)]">
+                当前合计 {dragonWeightTotal}，执行时会按比例归一到 100。
+              </p>
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 {([
                   ['volumeRatio', '量比'],
@@ -578,12 +786,15 @@ export function SettingsPageClient() {
                     </span>
                     <input
                       className="mystic-input"
+                      max={100}
+                      min={0}
                       onChange={(event) =>
                         updateDragonHeadSection('weights', {
                           ...settings.dragonHead.weights,
-                          [key]: Number(event.target.value) || 0,
+                          [key]: boundedNumber(event.target.value, 0, 100),
                         })
                       }
+                      step={1}
                       type="number"
                       value={settings.dragonHead.weights[key]}
                     />
@@ -599,12 +810,15 @@ export function SettingsPageClient() {
                   <span className="mb-2 block text-sm text-[var(--text-secondary)]">新主线强度</span>
                   <input
                     className="mystic-input"
+                    max={100}
+                    min={0}
                     onChange={(event) =>
                       updateDragonHeadSection('thresholds', {
                         ...settings.dragonHead.thresholds,
-                        newLeaderStrong: Number(event.target.value) || 0,
+                        newLeaderStrong: boundedNumber(event.target.value, 0, 100),
                       })
                     }
+                    step={1}
                     type="number"
                     value={settings.dragonHead.thresholds.newLeaderStrong}
                   />
@@ -613,12 +827,15 @@ export function SettingsPageClient() {
                   <span className="mb-2 block text-sm text-[var(--text-secondary)]">老核心强度</span>
                   <input
                     className="mystic-input"
+                    max={100}
+                    min={0}
                     onChange={(event) =>
                       updateDragonHeadSection('thresholds', {
                         ...settings.dragonHead.thresholds,
-                        oldCoreStrong: Number(event.target.value) || 0,
+                        oldCoreStrong: boundedNumber(event.target.value, 0, 100),
                       })
                     }
+                    step={1}
                     type="number"
                     value={settings.dragonHead.thresholds.oldCoreStrong}
                   />
@@ -627,12 +844,15 @@ export function SettingsPageClient() {
                   <span className="mb-2 block text-sm text-[var(--text-secondary)]">最高标强度</span>
                   <input
                     className="mystic-input"
+                    max={100}
+                    min={0}
                     onChange={(event) =>
                       updateDragonHeadSection('thresholds', {
                         ...settings.dragonHead.thresholds,
-                        topBoardStrong: Number(event.target.value) || 0,
+                        topBoardStrong: boundedNumber(event.target.value, 0, 100),
                       })
                     }
+                    step={1}
                     type="number"
                     value={settings.dragonHead.thresholds.topBoardStrong}
                   />
@@ -641,12 +861,15 @@ export function SettingsPageClient() {
                   <span className="mb-2 block text-sm text-[var(--text-secondary)]">最少首板数</span>
                   <input
                     className="mystic-input"
+                    max={100}
+                    min={1}
                     onChange={(event) =>
                       updateDragonHeadSection('thresholds', {
                         ...settings.dragonHead.thresholds,
-                        minFirstBoardCount: Number(event.target.value) || 0,
+                        minFirstBoardCount: boundedNumber(event.target.value, 1, 100),
                       })
                     }
+                    step={1}
                     type="number"
                     value={settings.dragonHead.thresholds.minFirstBoardCount}
                   />
@@ -668,12 +891,15 @@ export function SettingsPageClient() {
                   <span className="mb-2 block text-sm text-[var(--text-secondary)]">跌停家数阈值</span>
                   <input
                     className="mystic-input"
+                    max={1000}
+                    min={0}
                     onChange={(event) =>
                       updateDragonHeadSection('circuitBreaker', {
                         ...settings.dragonHead.circuitBreaker,
-                        limitDownCount: Number(event.target.value) || 0,
+                        limitDownCount: boundedNumber(event.target.value, 0, 1000),
                       })
                     }
+                    step={1}
                     type="number"
                     value={settings.dragonHead.circuitBreaker.limitDownCount}
                   />
@@ -682,12 +908,15 @@ export function SettingsPageClient() {
                   <span className="mb-2 block text-sm text-[var(--text-secondary)]">昨日涨停今均幅阈值</span>
                   <input
                     className="mystic-input"
+                    max={100}
+                    min={-100}
                     onChange={(event) =>
                       updateDragonHeadSection('circuitBreaker', {
                         ...settings.dragonHead.circuitBreaker,
-                        yesterdayLimitUpAvgReturn: Number(event.target.value) || 0,
+                        yesterdayLimitUpAvgReturn: boundedNumber(event.target.value, -100, 100),
                       })
                     }
+                    step={0.1}
                     type="number"
                     value={settings.dragonHead.circuitBreaker.yesterdayLimitUpAvgReturn}
                   />
@@ -696,12 +925,15 @@ export function SettingsPageClient() {
                   <span className="mb-2 block text-sm text-[var(--text-secondary)]">空间板高度阈值</span>
                   <input
                     className="mystic-input"
+                    max={100}
+                    min={0}
                     onChange={(event) =>
                       updateDragonHeadSection('circuitBreaker', {
                         ...settings.dragonHead.circuitBreaker,
-                        maxBoardHeight: Number(event.target.value) || 0,
+                        maxBoardHeight: boundedNumber(event.target.value, 0, 100),
                       })
                     }
+                    step={1}
                     type="number"
                     value={settings.dragonHead.circuitBreaker.maxBoardHeight}
                   />
@@ -769,28 +1001,41 @@ export function SettingsPageClient() {
             </article>
           </div>
         </section>
+        </div>
       </div>
 
       {transferMode ? (
         <div className="workbench-overlay">
-          <section className="workbench-dialog workbench-dialog-wide" role="dialog" aria-modal="true">
+          <section
+            aria-labelledby="settings-transfer-dialog-title"
+            aria-modal="true"
+            className="workbench-dialog workbench-dialog-wide"
+            onKeyDown={handleTransferDialogKeyDown}
+            ref={transferDialogRef}
+            role="dialog"
+          >
             <div className="flex items-start justify-between gap-4">
               <div>
                 <p className="mystic-section-label">{transferMode === 'export' ? '导出配置' : '导入配置'}</p>
-                <h3 className="mt-2 text-2xl font-semibold text-[var(--text-primary)]">
+                <h3
+                  className="mt-2 text-2xl font-semibold text-[var(--text-primary)]"
+                  id="settings-transfer-dialog-title"
+                >
                   {transferMode === 'export' ? '复制当前 JSON' : '粘贴 JSON 后导入'}
                 </h3>
               </div>
               <button
                 className="mystic-chip"
                 data-hotkey-dismiss="true"
-                onClick={() => setTransferMode(null)}
+                onClick={closeTransfer}
+                ref={transferCloseButtonRef}
                 type="button"
               >
                 关闭
               </button>
             </div>
             <textarea
+              aria-label={transferMode === 'export' ? '当前配置 JSON' : '待导入配置 JSON'}
               className="mystic-input mt-5 min-h-[320px]"
               onChange={(event) => setTransferValue(event.target.value)}
               readOnly={transferMode === 'export'}

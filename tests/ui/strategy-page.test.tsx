@@ -113,6 +113,9 @@ describe('StrategyPageClient', () => {
       'true',
     );
     expect(screen.getByTestId('dragon-head-panel')).toBeInTheDocument();
+    expect(document.getElementById('dragonHead-panel')).toBeVisible();
+    expect(document.getElementById('tdx-panel')).not.toBeVisible();
+    expect(document.getElementById('limitUp-panel')).not.toBeVisible();
 
     await user.click(screen.getByRole('tab', { name: /通达信美柱美阳阳/ }));
 
@@ -121,6 +124,8 @@ describe('StrategyPageClient', () => {
       'true',
     );
     expect(screen.getByTestId('tdx-scan-panel')).toBeInTheDocument();
+    expect(document.getElementById('dragonHead-panel')).not.toBeVisible();
+    expect(document.getElementById('tdx-panel')).toBeVisible();
 
     await user.click(screen.getByRole('tab', { name: /涨停板筛选/ }));
 
@@ -129,10 +134,50 @@ describe('StrategyPageClient', () => {
       'true',
     );
     expect(screen.getByTestId('limit-up-panel')).toBeInTheDocument();
+    expect(document.getElementById('tdx-panel')).not.toBeVisible();
+    expect(document.getElementById('limitUp-panel')).toBeVisible();
 
     await user.click(screen.getByRole('tab', { name: /通达信美柱美阳阳/ }));
 
     expect(screen.getByTestId('tdx-scan-panel')).toBeInTheDocument();
+  });
+
+  it('opens the executable TDX workflow by default in production and remembers the last strategy', async () => {
+    const user = userEvent.setup();
+    const firstRender = renderInWorkbench(<StrategyPageClient />);
+
+    expect(screen.getByRole('tab', { name: /通达信美柱美阳阳/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(screen.getByTestId('strategy-page')).toHaveTextContent('数据按需加载');
+    expect(screen.getByTestId('strategy-page')).not.toHaveTextContent('Live API 已就绪');
+
+    await user.click(screen.getByRole('tab', { name: /涨停板筛选/ }));
+    firstRender.unmount();
+
+    renderInWorkbench(<StrategyPageClient />);
+
+    expect(await screen.findByRole('tab', { name: /涨停板筛选/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  });
+
+  it('supports arrow-key navigation across strategy tabs', async () => {
+    const user = userEvent.setup();
+
+    renderInWorkbench(<StrategyPageClient demoMode />);
+
+    const dragonTab = screen.getByRole('tab', { name: /龙头博弈/ });
+    dragonTab.focus();
+    await user.keyboard('{ArrowRight}');
+
+    expect(screen.getByRole('tab', { name: /通达信美柱美阳阳/ })).toHaveFocus();
+    expect(screen.getByRole('tab', { name: /通达信美柱美阳阳/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
   });
 
   it('loads degraded dragon-head data as observation-only and blocks pool actions', async () => {
@@ -258,6 +303,7 @@ describe('StrategyPageClient', () => {
     });
 
     renderInWorkbench(<StrategyPageClient />);
+    await user.click(screen.getByRole('tab', { name: /龙头博弈/ }));
     await user.click(screen.getByRole('button', { name: '加载龙头候选' }));
 
     expect(await screen.findByTestId('dragon-head-monitor-card')).toHaveTextContent(
@@ -278,6 +324,7 @@ describe('StrategyPageClient', () => {
     const user = userEvent.setup();
 
     renderInWorkbench(<StrategyPageClient demoMode />);
+    await user.click(screen.getByRole('tab', { name: /通达信美柱美阳阳/ }));
 
     await user.click(screen.getByRole('button', { name: '开始扫描' }));
 
@@ -341,6 +388,7 @@ describe('StrategyPageClient', () => {
     });
 
     renderInWorkbench(<StrategyPageClient demoMode />);
+    await user.click(screen.getByRole('tab', { name: /通达信美柱美阳阳/ }));
 
     await user.click(screen.getByRole('button', { name: '开始扫描' }));
 
@@ -420,6 +468,7 @@ describe('StrategyPageClient', () => {
     );
 
     renderInWorkbench(<StrategyPageClient demoMode />);
+    await user.click(screen.getByRole('tab', { name: /通达信美柱美阳阳/ }));
 
     await user.click(screen.getByRole('button', { name: '开始扫描' }));
 

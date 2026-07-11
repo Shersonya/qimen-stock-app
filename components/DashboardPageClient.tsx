@@ -54,6 +54,66 @@ function StatusCard({
   );
 }
 
+function DecisionSummaryCard({
+  marketSignal,
+  dragonHead,
+}: {
+  marketSignal: MarketDashboardResponse['marketSignal'];
+  dragonHead: MarketDashboardResponse['dragonHead'];
+}) {
+  const availableSources = dragonHead.sourceStatus.filter((item) => item.available).length;
+  const canEnterScreen = marketSignal.hasBAboveGE;
+  const strategyAvailable = dragonHead.aiAdviceEnabled;
+  const summary = !canEnterScreen
+    ? '市场筛选条件暂未满足，建议先观察。'
+    : strategyAvailable
+      ? '市场允许筛选，策略数据完整，可进入候选复核。'
+      : '市场允许筛选，但策略关键数据不足，暂不提供仓位建议。';
+
+  return (
+    <article
+      className="workbench-card workbench-hero-card"
+      data-testid="dashboard-decision-summary"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="max-w-3xl">
+          <p className="mystic-section-label">今日决策摘要</p>
+          <h3 className="mt-2 text-3xl font-semibold text-[var(--text-primary)]">
+            {canEnterScreen ? '可进入筛选流程' : '先观察市场环境'}
+          </h3>
+          <p className="mt-3 text-sm leading-7 text-[var(--text-secondary)]">{summary}</p>
+        </div>
+        <Link
+          className="mystic-button-primary text-center"
+          href={canEnterScreen ? '/screen?autostart=1' : '/screen'}
+        >
+          {canEnterScreen ? '按默认条件开始筛选' : '查看筛选条件'}
+        </Link>
+      </div>
+      <div className="mt-5 grid gap-3 sm:grid-cols-3">
+        <div className="workbench-stat-tile">
+          <span className="text-sm text-[var(--text-secondary)]">市场环境</span>
+          <strong className="mt-2 block text-lg text-[var(--text-primary)]">
+            {canEnterScreen ? '市场允许筛选' : '市场条件不足'}
+          </strong>
+        </div>
+        <div className="workbench-stat-tile">
+          <span className="text-sm text-[var(--text-secondary)]">策略引擎</span>
+          <strong className="mt-2 block text-lg text-[var(--text-primary)]">
+            {strategyAvailable ? '策略建议可用' : '策略建议暂停'}
+          </strong>
+        </div>
+        <div className="workbench-stat-tile">
+          <span className="text-sm text-[var(--text-secondary)]">数据完整度</span>
+          <strong className="mt-2 block text-lg text-[var(--text-primary)]">
+            {availableSources}/{dragonHead.sourceStatus.length} 个来源
+          </strong>
+        </div>
+      </div>
+    </article>
+  );
+}
+
 function DonutHeatChart({
   counts,
 }: {
@@ -80,7 +140,7 @@ function DonutHeatChart({
             A / B / C / 复合分布
           </h3>
         </div>
-        <span className="mystic-chip">总计 {actualTotal}</span>
+        <span className="mystic-chip">吉格命中 {actualTotal}</span>
       </div>
       <div className="mt-6 flex flex-wrap items-center gap-6">
         <svg aria-label="全市场吉格热度环形图" className="h-40 w-40" viewBox="0 0 160 160">
@@ -151,10 +211,13 @@ function SectorBarChart({
       </h3>
       <div className="mt-6 space-y-4">
         {items.length > 0 ? (
-          items.map((item) => (
-            <div key={item.label}>
+          items.map((item, index) => {
+            const label = item.label && item.label !== '-' ? item.label : '未分类';
+
+            return (
+            <div key={`${label}-${index}`}>
               <div className="mb-2 flex items-center justify-between gap-3 text-sm">
-                <span className="text-[var(--text-secondary)]">{item.label}</span>
+                <span className="text-[var(--text-secondary)]">{label}</span>
                 <span className="text-[var(--text-primary)]">{item.count}</span>
               </div>
               <div className="workbench-bar-track">
@@ -164,7 +227,8 @@ function SectorBarChart({
                 />
               </div>
             </div>
-          ))
+            );
+          })
         ) : (
           <p className="text-sm text-[var(--text-secondary)]">
             当前样本源暂不可用，热点板块统计已降级为空。
@@ -188,7 +252,7 @@ function QuickActions() {
           data-hotkey-primary="true"
           href="/screen?autostart=1"
         >
-          一键全市场扫描
+          按默认条件开始筛选
         </Link>
         <Link className="mystic-button-secondary text-center" href="/diagnosis">
           进入个股诊断
@@ -212,7 +276,7 @@ function DragonHeadStatusCard({
         <div>
           <p className="mystic-section-label">龙头博弈状态</p>
           <h3 className="mt-2 text-2xl font-semibold text-[var(--text-primary)]">
-            {data.aiAdviceEnabled ? 'AI 建议可用' : 'AI 建议暂停'}
+            {data.aiAdviceEnabled ? '策略建议可用' : '策略建议暂停'}
           </h3>
           <p className="mt-3 text-sm text-[var(--text-secondary)]">{data.summary}</p>
         </div>
@@ -262,12 +326,14 @@ export function DashboardPageClient() {
   const [data, setData] = useState<MarketDashboardResponse | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [requestVersion, setRequestVersion] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
 
     async function run() {
       setIsLoading(true);
+      setError(null);
 
       try {
         const nextData = await requestMarketDashboard({
@@ -297,7 +363,7 @@ export function DashboardPageClient() {
     return () => {
       cancelled = true;
     };
-  }, [dragonHeadConfigOverride, patternConfigOverride, riskConfigOverride]);
+  }, [dragonHeadConfigOverride, patternConfigOverride, requestVersion, riskConfigOverride]);
 
   const topStocks = useMemo(() => data?.topStocks ?? [], [data]);
 
@@ -318,7 +384,14 @@ export function DashboardPageClient() {
 
       {error ? (
         <div className="mt-6">
-          <ErrorNotice error={error} title="仪表盘加载失败" />
+          <ErrorNotice
+            error={error}
+            primaryAction={{
+              label: '重新加载仪表盘',
+              onClick: () => setRequestVersion((current) => current + 1),
+            }}
+            title="仪表盘加载失败"
+          />
         </div>
       ) : null}
 
@@ -342,6 +415,10 @@ export function DashboardPageClient() {
                 {data.cache.notice}
               </div>
             ) : null}
+            <DecisionSummaryCard
+              dragonHead={data.dragonHead}
+              marketSignal={data.marketSignal}
+            />
             <StatusCard data={data.marketSignal} />
             <DragonHeadStatusCard data={data.dragonHead} />
             <div className="grid gap-6 xl:grid-cols-2">
@@ -357,10 +434,10 @@ export function DashboardPageClient() {
                 <div>
                   <p className="mystic-section-label">高分标的</p>
                   <h3 className="mt-2 text-2xl font-semibold text-[var(--text-primary)]">
-                    今日优先跟踪
+                    上市命盘结构优先项
                   </h3>
                 </div>
-                <span className="mystic-chip">样本 {data.universeSize}</span>
+                <span className="mystic-chip">基于上市时刻盘 · 样本 {data.universeSize}</span>
               </div>
               <div className="mt-4 space-y-3">
                 {topStocks.length > 0 ? (

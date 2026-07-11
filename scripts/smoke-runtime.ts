@@ -69,7 +69,7 @@ const smokeCases: SmokeCase[] = [
     kind: 'page',
     name: 'page:/strategy',
     path: '/strategy',
-    expectText: '龙头博弈、通达信与涨停板的三模块工作台',
+    expectText: '多策略选股工作台',
   },
   {
     kind: 'page',

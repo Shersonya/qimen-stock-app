@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 
 import { DragonHeadPanel } from '@/components/DragonHeadPanel';
 import { LimitUpPanel } from '@/components/LimitUpPanel';
@@ -20,6 +20,9 @@ type StrategyPageClientProps = {
 };
 
 type StrategyTab = 'dragonHead' | 'tdx' | 'limitUp';
+
+const STRATEGY_TAB_STORAGE_KEY = 'qimen-strategy-active-tab';
+const STRATEGY_TAB_CHANGE_EVENT = 'qimen-strategy-tab-change';
 
 const STRATEGY_TABS: Array<{
   id: StrategyTab;
@@ -51,12 +54,72 @@ const STRATEGY_TABS: Array<{
   },
 ];
 
+function isStrategyTab(value: string | null): value is StrategyTab {
+  return value === 'dragonHead' || value === 'tdx' || value === 'limitUp';
+}
+
+function subscribeToStrategyTab(onStoreChange: () => void) {
+  function handleStorage(event: StorageEvent) {
+    if (event.key === STRATEGY_TAB_STORAGE_KEY) {
+      onStoreChange();
+    }
+  }
+
+  window.addEventListener('storage', handleStorage);
+  window.addEventListener(STRATEGY_TAB_CHANGE_EVENT, onStoreChange);
+
+  return () => {
+    window.removeEventListener('storage', handleStorage);
+    window.removeEventListener(STRATEGY_TAB_CHANGE_EVENT, onStoreChange);
+  };
+}
+
 export function StrategyPageClient({ demoMode = false, mockMode }: StrategyPageClientProps) {
   const { dragonHeadConfigOverride } = useWorkspaceSettings();
-  const [activeTab, setActiveTab] = useState<StrategyTab>('dragonHead');
+  const defaultTab: StrategyTab = demoMode ? 'dragonHead' : 'tdx';
+  const persistedTab = useSyncExternalStore(
+    subscribeToStrategyTab,
+    () => {
+      const storedTab = window.localStorage.getItem(STRATEGY_TAB_STORAGE_KEY);
+      return isStrategyTab(storedTab) ? storedTab : defaultTab;
+    },
+    () => defaultTab,
+  );
+  const [selectedTab, setSelectedTab] = useState<StrategyTab | null>(null);
+  const activeTab = selectedTab ?? persistedTab;
   const [activePool, setActivePool] = useState(() => getActivePool());
   const [toastMessage, setToastMessage] = useToast();
   const activeTabMeta = STRATEGY_TABS.find((item) => item.id === activeTab) ?? STRATEGY_TABS[0];
+
+  function selectTab(tabId: StrategyTab, moveFocus = false) {
+    setSelectedTab(tabId);
+    window.localStorage.setItem(STRATEGY_TAB_STORAGE_KEY, tabId);
+    window.dispatchEvent(new Event(STRATEGY_TAB_CHANGE_EVENT));
+
+    if (moveFocus) {
+      document.getElementById(`${tabId}-tab`)?.focus();
+    }
+  }
+
+  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, tabId: StrategyTab) {
+    const currentIndex = STRATEGY_TABS.findIndex((item) => item.id === tabId);
+    let nextIndex = currentIndex;
+
+    if (event.key === 'ArrowRight') {
+      nextIndex = (currentIndex + 1) % STRATEGY_TABS.length;
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex = (currentIndex - 1 + STRATEGY_TABS.length) % STRATEGY_TABS.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = STRATEGY_TABS.length - 1;
+    } else {
+      return;
+    }
+
+    event.preventDefault();
+    selectTab(STRATEGY_TABS[nextIndex]!.id, true);
+  }
 
   function ensureActivePool() {
     return getActivePool() ?? createPool('策略观察池', []);
@@ -136,17 +199,19 @@ export function StrategyPageClient({ demoMode = false, mockMode }: StrategyPageC
       <header className="workbench-page-header">
         <div>
           <p className="mystic-section-label">策略选股</p>
-          <h2>龙头博弈、通达信与涨停板的三模块工作台</h2>
+          <h2>多策略选股工作台</h2>
           <p>
-            现在可以直接把筛选结果加入本地股票池，再切到股票池页继续做批量诊断和快照管理。
+            根据数据可用性选择龙头强度、TDX 信号或涨停回溯，结果可以直接加入股票池继续复核。
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <span className="mystic-chip">{demoMode ? 'Demo 数据已启用' : 'Live API 已就绪'}</span>
-          <span className="mystic-chip">三模块联动</span>
-          <span className="mystic-chip">表单 + 结果表</span>
+          <span className="mystic-chip">{demoMode ? '演示数据模式' : '数据按需加载'}</span>
+          <span className="mystic-chip">三种策略</span>
+          <span className="mystic-chip">结果可直接入池</span>
           <Link className="mystic-chip" href="/stock-pool">
-            {activePool ? `${activePool.name} / ${activePool.stocks.length} 只` : '未创建股票池'}
+            {activePool
+              ? `${activePool.name} / ${activePool.stocks.length} 只`
+              : '首次加入时自动创建观察池'}
           </Link>
         </div>
       </header>
@@ -168,8 +233,10 @@ export function StrategyPageClient({ demoMode = false, mockMode }: StrategyPageC
                 className={`workbench-tab min-h-[4.5rem] px-4 py-3 text-left sm:flex-1 sm:px-4 sm:py-[0.7rem] ${isActive ? 'is-active' : ''}`}
                 id={`${tab.id}-tab`}
                 key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => selectTab(tab.id)}
+                onKeyDown={(event) => handleTabKeyDown(event, tab.id)}
                 role="tab"
+                tabIndex={isActive ? 0 : -1}
                 type="button"
               >
                 <span className="block sm:hidden">
@@ -196,7 +263,7 @@ export function StrategyPageClient({ demoMode = false, mockMode }: StrategyPageC
         <div className="mt-6">
           <div
             aria-labelledby="dragonHead-tab"
-            className={activeTab === 'dragonHead' ? 'block' : 'hidden'}
+            hidden={activeTab !== 'dragonHead'}
             id="dragonHead-panel"
             role="tabpanel"
           >
@@ -212,7 +279,7 @@ export function StrategyPageClient({ demoMode = false, mockMode }: StrategyPageC
           </div>
           <div
             aria-labelledby="tdx-tab"
-            className={activeTab === 'tdx' ? 'block' : 'hidden'}
+            hidden={activeTab !== 'tdx'}
             id="tdx-panel"
             role="tabpanel"
           >
@@ -226,7 +293,7 @@ export function StrategyPageClient({ demoMode = false, mockMode }: StrategyPageC
           </div>
           <div
             aria-labelledby="limitUp-tab"
-            className={activeTab === 'limitUp' ? 'block' : 'hidden'}
+            hidden={activeTab !== 'limitUp'}
             id="limitUp-panel"
             role="tabpanel"
           >

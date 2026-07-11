@@ -69,29 +69,29 @@ function formatOverviewValue(
   return secondary ? `${primary}/${secondary}` : primary;
 }
 
-function buildOverviewRows(palace: QimenPalace): PalaceOverviewRow[] {
+function buildDetailRows(palace: QimenPalace): PalaceOverviewRow[] {
   return [
-    { label: '门', value: palace.door || '--' },
-    { label: '神', value: palace.god || '--' },
+    { label: '八门', value: palace.door || '--' },
+    { label: '八神', value: palace.god || '--' },
     {
-      label: '天',
+      label: '天盘',
       value: formatOverviewValue(palace.skyGan, palace.skyExtraGan),
     },
     {
-      label: '地',
+      label: '地盘',
       value: formatOverviewValue(palace.groundGan, palace.groundExtraGan),
     },
     {
-      label: '外',
+      label: '外盘',
       value: formatOverviewValue(palace.outGan, palace.outExtraGan),
     },
-    { label: '五', value: palace.wuxing || '--' },
+    { label: '五行', value: palace.wuxing || '--' },
     {
-      label: '支',
+      label: '地支',
       value: palace.branches && palace.branches.length > 0 ? palace.branches.join('/') : '--',
     },
     {
-      label: '空',
+      label: '空亡',
       value:
         palace.emptyMarkers && palace.emptyMarkers.length > 0
           ? palace.emptyMarkers.join('/')
@@ -127,6 +127,9 @@ export function MobilePalaceExplorer({
   const selectedPalaceAnnotation = selectedPalace
     ? getAnnotation?.(selectedPalace)
     : undefined;
+  const selectedDetailRows = selectedPalace
+    ? buildDetailRows(selectedPalace)
+    : [];
 
   return (
     <div
@@ -148,12 +151,11 @@ export function MobilePalaceExplorer({
         <div className="pointer-events-none absolute top-1/3 left-3 z-0 h-px w-[calc(100%-1.5rem)] -translate-y-1/2 bg-[linear-gradient(90deg,transparent,var(--line-soft),transparent)]" />
         <div className="pointer-events-none absolute top-2/3 left-3 z-0 h-px w-[calc(100%-1.5rem)] -translate-y-1/2 bg-[linear-gradient(90deg,transparent,var(--line-soft),transparent)]" />
 
-        <div className="relative z-10 grid grid-cols-3 gap-2 [grid-template-rows:repeat(3,minmax(15rem,auto))]">
+        <div className="relative z-10 grid grid-cols-3 gap-2 [grid-template-rows:repeat(3,minmax(10rem,auto))]">
           {palaces.map((palace) => {
             const annotation = getAnnotation?.(palace);
             const isSelected = selectedPalace?.index === palace.index;
             const isFilterSelected = selectedFilterPositions.includes(palace.position);
-            const overviewRows = buildOverviewRows(palace);
             const badgeLabels = [
               annotation?.isHourPalace ? '时干' : null,
               annotation?.isValueDoorPalace ? '值使' : null,
@@ -170,8 +172,8 @@ export function MobilePalaceExplorer({
             return (
               <button
                 aria-label={`${palace.name}宫 ${palace.star}`}
-                aria-pressed={isSelected}
-                className={`relative flex min-h-[15rem] flex-col rounded-[1.05rem] border px-2 py-2.5 text-left transition ${
+                aria-pressed={selectionMode ? isFilterSelected : isSelected}
+                className={`relative flex min-h-[10rem] flex-col rounded-[1.05rem] border px-2 py-2.5 text-left transition ${
                   status === 'loading' ? 'animate-pulse opacity-90' : ''
                 } ${
                   isSelected
@@ -197,17 +199,17 @@ export function MobilePalaceExplorer({
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <p className="text-[10px] uppercase tracking-[0.18em] text-[var(--text-muted)]">
+                    <p className="text-xs uppercase tracking-[0.12em] text-[var(--text-muted)]">
                       {palace.name}宫
                     </p>
-                    <p className="mt-1 text-[10px] text-[var(--text-muted)]">
+                    <p className="mt-1 text-xs text-[var(--text-muted)]">
                       洛书 {palace.position}
                     </p>
                   </div>
                   <div className="flex flex-col items-end gap-1">
-                    {badgeLabels.slice(0, 2).map((badgeLabel) => (
+                    {badgeLabels.slice(0, 1).map((badgeLabel) => (
                       <span
-                        className="rounded-full border border-[rgba(255,255,255,0.12)] bg-black/10 px-1.5 py-0.5 text-[9px] text-[var(--text-secondary)]"
+                        className="rounded-full border border-[rgba(255,255,255,0.12)] bg-black/10 px-1.5 py-0.5 text-xs text-[var(--text-secondary)]"
                         key={badgeLabel}
                       >
                         {badgeLabel}
@@ -216,81 +218,36 @@ export function MobilePalaceExplorer({
                   </div>
                 </div>
 
-                <div className="mt-2">
-                  <p className="text-[1.02rem] font-semibold leading-[1.15] text-[var(--text-primary)]">
+                <div className="mt-2" data-mobile-core-field="star">
+                  <p className="text-base font-semibold leading-tight text-[var(--text-primary)]">
                     {palace.star}
                   </p>
                 </div>
 
-                <div className="mt-2 grid grid-cols-2 gap-1">
-                  {overviewRows.slice(0, 2).map((item) => (
+                <dl className="mt-2 space-y-1.5">
+                  {[
+                    { label: '门', value: palace.door || '--' },
+                    { label: '神', value: palace.god || '--' },
+                  ].map((item) => (
                     <div
-                      className="rounded-[0.75rem] border border-[rgba(255,255,255,0.08)] bg-black/10 px-2 py-1.5"
+                      className="flex items-center justify-between gap-1 rounded-[0.75rem] border border-[rgba(255,255,255,0.08)] bg-black/10 px-2 py-1.5 text-xs"
+                      data-mobile-core-field={item.label}
                       key={`${palace.index}-${item.label}`}
                     >
-                      <p className="text-[9px] leading-none text-[var(--text-muted)]">
-                        {item.label}
-                      </p>
-                      <p className="mt-1 text-[10px] font-medium leading-none text-[var(--text-primary)]">
-                        {item.value}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-
-                <dl className="mt-2 space-y-1">
-                  {overviewRows.slice(2).map((item) => (
-                    <div
-                      className="flex items-start justify-between gap-2 rounded-[0.75rem] border border-[rgba(255,255,255,0.06)] bg-black/10 px-2 py-1"
-                      key={`${palace.index}-${item.label}`}
-                    >
-                      <dt className="shrink-0 text-[9px] leading-5 text-[var(--text-muted)]">
+                      <dt className="text-[var(--text-muted)]">
                         {item.label}
                       </dt>
-                      <dd className="text-right text-[10px] leading-5 text-[var(--text-primary)] break-words">
+                      <dd className="font-medium text-[var(--text-primary)]">
                         {item.value}
                       </dd>
                     </div>
                   ))}
                 </dl>
 
-                <div className="mt-2 space-y-1.5 border-t border-[rgba(255,255,255,0.08)] pt-2">
-                  <div className="rounded-full border border-[rgba(255,255,255,0.08)] bg-black/10 px-2 py-1 text-[10px] leading-none text-[var(--text-secondary)]">
+                <div className="mt-auto border-t border-[rgba(255,255,255,0.08)] pt-2">
+                  <div className="rounded-full border border-[rgba(255,255,255,0.08)] bg-black/10 px-2 py-1 text-center text-xs leading-4 text-[var(--text-secondary)]">
                     {selectionLabel}
                   </div>
-
-                  {annotation?.patternNames && annotation.patternNames.length > 0 ? (
-                    <div className="flex flex-wrap gap-1">
-                      {annotation.patternNames.map((patternName) => (
-                        <span
-                          className="rounded-full border border-[rgba(229,190,104,0.28)] bg-[rgba(229,190,104,0.08)] px-1.5 py-0.5 text-[9px] leading-none text-[var(--text-primary)]"
-                          key={`${palace.index}-${patternName}`}
-                        >
-                          {patternName}
-                        </span>
-                      ))}
-                    </div>
-                  ) : null}
-
-                  {annotation?.invalidReasons && annotation.invalidReasons.length > 0 ? (
-                    <p className="rounded-[0.75rem] border border-[rgba(217,138,59,0.24)] bg-[rgba(217,138,59,0.08)] px-2 py-1 text-[9px] leading-4 text-[var(--text-secondary)]">
-                      失效: {annotation.invalidReasons.join('/')}
-                    </p>
-                  ) : null}
-
-                  {annotation?.topEvilPatterns && annotation.topEvilPatterns.length > 0 ? (
-                    <p className="rounded-[0.75rem] border border-[rgba(189,87,87,0.24)] bg-[rgba(189,87,87,0.08)] px-2 py-1 text-[9px] leading-4 text-[var(--text-secondary)]">
-                      凶格: {annotation.topEvilPatterns.join('/')}
-                    </p>
-                  ) : null}
-
-                  {!annotation?.patternNames?.length &&
-                  !annotation?.invalidReasons?.length &&
-                  !annotation?.topEvilPatterns?.length ? (
-                    <p className="text-[9px] leading-4 text-[var(--text-muted)]">
-                      常规宫位，无额外格局提示。
-                    </p>
-                  ) : null}
                 </div>
               </button>
             );
@@ -340,6 +297,23 @@ export function MobilePalaceExplorer({
               ) : null}
             </div>
 
+            <dl
+              className="mt-4 grid gap-2 sm:grid-cols-2"
+              data-testid={`${detailCardTestId}-symbol-table`}
+            >
+              {selectedDetailRows.map((item) => (
+                <div
+                  className="flex items-start justify-between gap-3 rounded-[0.9rem] border border-[var(--border-soft)] bg-black/10 px-3 py-2 text-xs leading-5"
+                  key={item.label}
+                >
+                  <dt className="shrink-0 text-[var(--text-muted)]">{item.label}</dt>
+                  <dd className="text-right font-medium text-[var(--text-primary)] break-words">
+                    {item.value}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+
             {selectedPalaceAnnotation?.patternNames &&
             selectedPalaceAnnotation.patternNames.length > 0 ? (
               <div className="mt-3 flex flex-wrap gap-2">
@@ -358,14 +332,14 @@ export function MobilePalaceExplorer({
 
             {selectedPalaceAnnotation?.invalidReasons &&
             selectedPalaceAnnotation.invalidReasons.length > 0 ? (
-              <p className="mt-3 rounded-[0.95rem] border border-[rgba(217,138,59,0.3)] bg-[rgba(217,138,59,0.08)] px-3 py-2 text-[11px] leading-6 text-[var(--text-secondary)]">
+              <p className="mt-3 rounded-[0.95rem] border border-[rgba(217,138,59,0.3)] bg-[rgba(217,138,59,0.08)] px-3 py-2 text-xs leading-6 text-[var(--text-secondary)]">
                 失效: {selectedPalaceAnnotation.invalidReasons.join('/')}
               </p>
             ) : null}
 
             {selectedPalaceAnnotation?.topEvilPatterns &&
             selectedPalaceAnnotation.topEvilPatterns.length > 0 ? (
-              <p className="mt-3 rounded-[0.95rem] border border-[rgba(189,87,87,0.32)] bg-[rgba(189,87,87,0.08)] px-3 py-2 text-[11px] leading-6 text-[var(--text-secondary)]">
+              <p className="mt-3 rounded-[0.95rem] border border-[rgba(189,87,87,0.32)] bg-[rgba(189,87,87,0.08)] px-3 py-2 text-xs leading-6 text-[var(--text-secondary)]">
                 凶格: {selectedPalaceAnnotation.topEvilPatterns.join('/')}
               </p>
             ) : null}

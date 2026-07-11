@@ -11,7 +11,7 @@ type DiagnosisCompareTableProps = {
 const SORT_OPTIONS = [
   { id: 'totalScore', label: '得分' },
   { id: 'rating', label: '评级' },
-  { id: 'successProbability', label: '规则置信度' },
+  { id: 'successProbability', label: '规则评分' },
   { id: 'riskLevel', label: '风险' },
 ] as const;
 
@@ -72,6 +72,7 @@ export function DiagnosisCompareTable({
         <div className="flex flex-wrap gap-2">
           {SORT_OPTIONS.map((option) => (
             <button
+              aria-pressed={sortBy === option.id}
               className={`mystic-chip ${sortBy === option.id ? 'border-[#d8b35a] text-[#f4ddb0]' : ''}`}
               key={option.id}
               onClick={() => setSortBy(option.id)}
@@ -85,16 +86,17 @@ export function DiagnosisCompareTable({
 
       <div className="mt-5 overflow-x-auto rounded-3xl border border-white/10 bg-black/10">
         <table className="workbench-settings-table">
+          <caption className="sr-only">股票池诊断结果对比</caption>
           <thead>
             <tr>
-              <th>代码</th>
-              <th>名称</th>
-              <th>评级</th>
-              <th>得分</th>
-              <th>风险</th>
-              <th>结构标签</th>
-              <th>规则置信度</th>
-              <th>语义口径</th>
+              <th scope="col">代码</th>
+              <th scope="col">名称</th>
+              <th scope="col">评级</th>
+              <th scope="col">得分</th>
+              <th scope="col">风险</th>
+              <th scope="col">结构标签</th>
+              <th scope="col">规则评分</th>
+              <th scope="col">语义口径</th>
             </tr>
           </thead>
           <tbody>
@@ -106,7 +108,7 @@ export function DiagnosisCompareTable({
                 <td>{item.totalScore}</td>
                 <td>{item.riskLevel}{item.stale ? ' / 待刷新' : ''}</td>
                 <td>{item.actionLabel}</td>
-                <td>{item.successProbability}%</td>
+                <td>{item.successProbability}/100</td>
                 <td>
                   {item.actionBasis === 'structural_research_label' &&
                   item.confidenceBasis === 'heuristic_rule_score'

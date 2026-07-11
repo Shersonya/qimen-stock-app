@@ -71,12 +71,34 @@ describe('StockPoolPageClient', () => {
   it('renders a demo pool with seeded data', async () => {
     renderInWorkbench(<StockPoolPageClient demoMode />);
 
-    expect(await screen.findByTestId('stock-pool-page')).toHaveTextContent('Demo 股票池已就绪');
+    expect(await screen.findByTestId('stock-pool-page')).toHaveTextContent('演示股票池已就绪');
 
     await waitFor(() => {
       expect(screen.getByTestId('pool-manager-panel')).toHaveTextContent('核心观察池');
       expect(screen.getByTestId('snapshot-panel')).toHaveTextContent('份快照可对比');
     });
+
+    expect(screen.getByTestId('pool-manager-panel')).toHaveClass('min-w-0');
+    expect(screen.getByTestId('pool-manager-content-grid')).toHaveClass(
+      'grid-cols-[minmax(0,1fr)]',
+    );
+    expect(document.getElementById('pool-manager-section')).toHaveClass('min-w-0');
+    expect(document.getElementById('pool-diagnosis-section')).toHaveClass('min-w-0');
+    expect(document.getElementById('pool-history-section')).toHaveClass('min-w-0');
+  });
+
+  it('guides an empty-state user to strategy discovery without exposing storage jargon', async () => {
+    renderInWorkbench(<StockPoolPageClient />);
+
+    const manager = await screen.findByTestId('pool-manager-panel');
+
+    expect(manager).toHaveTextContent('先从策略结果加入股票');
+    expect(within(manager).getByRole('link', { name: '去策略选股' })).toHaveAttribute(
+      'href',
+      '/strategy',
+    );
+    expect(screen.getByTestId('stock-pool-page')).toHaveTextContent('仅保存在当前设备');
+    expect(screen.getByTestId('stock-pool-page')).not.toHaveTextContent('LocalStorage');
   });
 
   it('removes selected stocks and runs diagnosis for the remaining pool', async () => {
@@ -109,7 +131,7 @@ describe('StockPoolPageClient', () => {
     expect(poolTable).toHaveTextContent('300750');
 
     await user.click(screen.getByLabelText('选择 300750'));
-    await user.click(screen.getByRole('button', { name: '剔除选中' }));
+    await user.click(screen.getByRole('button', { name: '移出选中' }));
 
     await waitFor(() => {
       expect(screen.getByTestId('removed-stocks-panel')).toHaveTextContent('300750');
@@ -140,6 +162,39 @@ describe('StockPoolPageClient', () => {
       poolId: activePool?.id,
       patternConfigOverride: expect.any(Object),
     }));
+  });
+
+  it('offers a reversible removal action and restores the full stock record', async () => {
+    const user = userEvent.setup();
+
+    createPool('撤销验收池', [
+      {
+        stockCode: '300750',
+        stockName: '宁德时代',
+        market: 'CYB',
+        addReason: 'tdx_signal',
+        addDate: '2026-03-21',
+        addSource: '美阳阳扫描',
+        tdxSignalType: 'meiYangYang',
+      },
+    ]);
+
+    renderInWorkbench(<StockPoolPageClient />);
+
+    await user.click(await screen.findByLabelText('选择 300750'));
+    await user.click(screen.getByRole('button', { name: '移出选中' }));
+
+    expect(await screen.findByRole('button', { name: '撤销移出' })).toBeInTheDocument();
+    expect(getActivePool()?.stocks).toHaveLength(0);
+
+    await user.click(screen.getByRole('button', { name: '撤销移出' }));
+
+    expect(await screen.findByTestId('stock-pool-table')).toHaveTextContent('宁德时代');
+    expect(getActivePool()?.stocks[0]).toMatchObject({
+      stockCode: '300750',
+      addReason: 'tdx_signal',
+      addSource: '美阳阳扫描',
+    });
   });
 
   it('supports saving snapshots after pool changes', async () => {
@@ -348,9 +403,72 @@ describe('StockPoolPageClient', () => {
     await user.click(screen.getByRole('tab', { name: /历史留痕/ }));
 
     expect(screen.getByTestId('stock-pool-mobile-section-caption')).toHaveTextContent(
-      '历史留痕 · 剔除与快照',
+      '历史留痕 · 移出与快照',
     );
     expect(screen.getByTestId('removed-stocks-panel')).toBeInTheDocument();
     expect(screen.getByTestId('snapshot-panel')).toBeInTheDocument();
+  });
+
+  it('exposes persistent mobile tab panels and supports roving keyboard focus', async () => {
+    const user = userEvent.setup();
+
+    setViewportWidth(375);
+    renderInWorkbench(<StockPoolPageClient demoMode />);
+
+    await screen.findByTestId('stock-pool-mobile-layout');
+
+    const managerTab = screen.getByRole('tab', { name: '股票池' });
+    const diagnosisTab = screen.getByRole('tab', { name: '批量诊断' });
+    const historyTab = screen.getByRole('tab', { name: '历史留痕' });
+    const managerPanel = document.getElementById('stock-pool-mobile-manager-panel');
+    const diagnosisPanel = document.getElementById('stock-pool-mobile-diagnosis-panel');
+    const historyPanel = document.getElementById('stock-pool-mobile-history-panel');
+
+    expect(managerTab).toHaveAttribute('id', 'stock-pool-mobile-manager-tab');
+    expect(managerTab).toHaveAttribute(
+      'aria-controls',
+      'stock-pool-mobile-manager-panel',
+    );
+    expect(managerTab).toHaveAttribute('tabindex', '0');
+    expect(diagnosisTab).toHaveAttribute('tabindex', '-1');
+    expect(historyTab).toHaveAttribute('tabindex', '-1');
+    expect(managerPanel).toHaveAttribute(
+      'aria-labelledby',
+      'stock-pool-mobile-manager-tab',
+    );
+    expect(diagnosisPanel).toHaveAttribute(
+      'aria-labelledby',
+      'stock-pool-mobile-diagnosis-tab',
+    );
+    expect(historyPanel).toHaveAttribute(
+      'aria-labelledby',
+      'stock-pool-mobile-history-tab',
+    );
+    expect(managerPanel).not.toHaveAttribute('hidden');
+    expect(diagnosisPanel).toHaveAttribute('hidden');
+    expect(historyPanel).toHaveAttribute('hidden');
+
+    managerTab.focus();
+    await user.keyboard('{ArrowRight}');
+    expect(diagnosisTab).toHaveFocus();
+    expect(diagnosisTab).toHaveAttribute('aria-selected', 'true');
+    expect(managerPanel).toHaveAttribute('hidden');
+    expect(diagnosisPanel).not.toHaveAttribute('hidden');
+
+    await user.keyboard('{End}');
+    expect(historyTab).toHaveFocus();
+    expect(historyTab).toHaveAttribute('aria-selected', 'true');
+
+    await user.keyboard('{Home}');
+    expect(managerTab).toHaveFocus();
+    expect(managerTab).toHaveAttribute('aria-selected', 'true');
+
+    await user.keyboard('{ArrowLeft}');
+    expect(historyTab).toHaveFocus();
+    expect(historyTab).toHaveAttribute('aria-selected', 'true');
+
+    await user.keyboard('{ArrowRight}');
+    expect(managerTab).toHaveFocus();
+    expect(managerTab).toHaveAttribute('aria-selected', 'true');
   });
 });

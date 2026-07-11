@@ -61,10 +61,13 @@ describe('DashboardPageClient', () => {
 
     expect(screen.getByTestId('dashboard-heat-chart')).toBeInTheDocument();
     expect(screen.getByTestId('dashboard-sector-chart')).toBeInTheDocument();
-    expect(screen.getByTestId('dashboard-dragon-head-card')).toHaveTextContent('AI 建议可用');
+    expect(screen.getByTestId('dashboard-decision-summary')).toHaveTextContent('市场允许筛选');
+    expect(screen.getByTestId('dashboard-decision-summary')).toHaveTextContent('策略建议可用');
+    expect(screen.getByTestId('dashboard-dragon-head-card')).toHaveTextContent('策略建议可用');
     expect(screen.getByTestId('dashboard-top-stocks')).toHaveTextContent('平安银行');
+    expect(screen.getByTestId('dashboard-top-stocks')).toHaveTextContent('基于上市时刻盘');
     expect(
-      screen.getByRole('link', { name: '一键全市场扫描' }),
+      screen.getAllByRole('link', { name: '按默认条件开始筛选' })[0],
     ).toHaveAttribute('href', '/screen?autostart=1');
 
     fireEvent.keyDown(window, { key: '?' });
@@ -78,6 +81,7 @@ describe('DashboardPageClient', () => {
     await waitFor(() => {
       expect(mockedRequestMarketDashboard).toHaveBeenCalled();
     });
+    expect(mockedRequestMarketDashboard).toHaveBeenCalledTimes(1);
   });
 
   it('shows estimated progress before the dashboard request resolves', async () => {
@@ -97,5 +101,19 @@ describe('DashboardPageClient', () => {
     await waitFor(() => {
       expect(screen.queryByTestId('dashboard-progress')).not.toBeInTheDocument();
     });
+  });
+
+  it('retries the initial dashboard request after a recoverable error', async () => {
+    mockedRequestMarketDashboard
+      .mockRejectedValueOnce(new Error('暂时不可用'))
+      .mockResolvedValueOnce(getDemoMarketDashboardResponse());
+
+    renderInWorkbench(<DashboardPageClient />);
+
+    const retryButton = await screen.findByRole('button', { name: '重新加载仪表盘' });
+    fireEvent.click(retryButton);
+
+    expect(await screen.findByText('有吉气')).toBeInTheDocument();
+    expect(mockedRequestMarketDashboard).toHaveBeenCalledTimes(2);
   });
 });

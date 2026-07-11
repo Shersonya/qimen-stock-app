@@ -11,6 +11,8 @@ type EstimatedProgressNoticeProps = {
   initialProgress?: number;
   testId?: string;
   className?: string;
+  onCancel?: () => void;
+  cancelLabel?: string;
 };
 
 export function EstimatedProgressNotice({
@@ -22,6 +24,8 @@ export function EstimatedProgressNotice({
   initialProgress = 8,
   testId,
   className,
+  onCancel,
+  cancelLabel = '取消本次任务',
 }: EstimatedProgressNoticeProps) {
   const [elapsedMs, setElapsedMs] = useState(0);
 
@@ -50,18 +54,22 @@ export function EstimatedProgressNotice({
       initialProgress + (maxProgress - initialProgress) * easedRatio,
     );
   }, [elapsedMs, expectedDurationMs, initialProgress, maxProgress]);
+  const isOverdue = elapsedMs >= expectedDurationMs;
 
   return (
     <div className={className} data-testid={testId}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="mystic-section-label">预计进度</p>
+          <p className="mystic-section-label">
+            {isOverdue ? '已超出预计等待时间' : '预计进度'}
+          </p>
           <h4 className="mt-2 text-xl font-semibold text-[var(--text-primary)]">{title}</h4>
           <p className="mt-2 text-sm leading-7 text-[var(--text-secondary)]">{description}</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <span className="mystic-chip">预计 {expectedRangeLabel}</span>
           <span className="mystic-chip">已等待 {(elapsedMs / 1000).toFixed(1)} 秒</span>
+          {isOverdue ? <span className="mystic-chip">仍在处理</span> : null}
         </div>
       </div>
 
@@ -82,9 +90,21 @@ export function EstimatedProgressNotice({
       </div>
 
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
-        <span>这是等待预估，不代表服务端真实百分比。</span>
+        <span>
+          {isOverdue
+            ? '任务仍在后台执行；可以继续等待，也可以取消并重新发起。'
+            : '这是等待预估，不代表服务端真实百分比。'}
+        </span>
         <span>{Math.round(progress)}%</span>
       </div>
+
+      {onCancel ? (
+        <div className="mt-3">
+          <button className="mystic-chip" onClick={onCancel} type="button">
+            {cancelLabel}
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

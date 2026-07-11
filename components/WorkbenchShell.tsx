@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useWorkspaceSettings } from '@/components/providers/WorkspaceSettingsProvider';
 
@@ -57,6 +57,19 @@ const SHORTCUT_ITEMS = [
   ['?', '打开快捷键帮助'],
 ] as const;
 
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  'summary',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',');
+
+type HotkeyElement = HTMLButtonElement | HTMLAnchorElement;
+type MobileMenu = 'stock-selection' | 'more' | null;
+
 function isTypingTarget(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) {
     return false;
@@ -72,6 +85,49 @@ function isTypingTarget(target: EventTarget | null) {
   );
 }
 
+function matchesPath(pathname: string, matches: readonly string[]) {
+  return matches.some((match) =>
+    match === '/'
+      ? pathname === '/' || pathname === '/dashboard'
+      : pathname.startsWith(match),
+  );
+}
+
+function isElementAvailable(element: HTMLElement) {
+  if (
+    element.getAttribute('aria-disabled') === 'true' ||
+    (element instanceof HTMLButtonElement && element.disabled)
+  ) {
+    return false;
+  }
+
+  let current: HTMLElement | null = element;
+
+  while (current) {
+    if (
+      current.hidden ||
+      current.hasAttribute('inert') ||
+      current.getAttribute('aria-hidden') === 'true' ||
+      current.classList.contains('hidden') ||
+      current.style.display === 'none' ||
+      current.style.visibility === 'hidden'
+    ) {
+      return false;
+    }
+
+    current = current.parentElement;
+  }
+
+  const style = window.getComputedStyle(element);
+  return style.display !== 'none' && style.visibility !== 'hidden';
+}
+
+function getFocusableElements(container: HTMLElement) {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    isElementAvailable,
+  );
+}
+
 export function WorkbenchShell({
   children,
 }: {
@@ -80,33 +136,89 @@ export function WorkbenchShell({
   const pathname = usePathname();
   const { settings } = useWorkspaceSettings();
   const [isShortcutHelpOpen, setIsShortcutHelpOpen] = useState(false);
+  const [mobileMenu, setMobileMenu] = useState<MobileMenu>(null);
+  const shortcutCloseButtonRef = useRef<HTMLButtonElement>(null);
+  const shortcutDialogRef = useRef<HTMLElement>(null);
+  const shortcutTriggerRef = useRef<HTMLElement | null>(null);
+
+  const currentNavItem = NAV_ITEMS.find((item) => matchesPath(pathname, item.matches));
+  const currentPageLabel = currentNavItem?.label ?? '工作区页面';
+  const isStockSelectionRoute =
+    pathname.startsWith('/screen') || pathname.startsWith('/strategy');
+  const isMoreRoute = pathname.startsWith('/settings');
+
+  const openShortcutHelp = useCallback((trigger?: HTMLElement | null) => {
+    shortcutTriggerRef.current =
+      trigger ??
+      (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    setMobileMenu(null);
+    setIsShortcutHelpOpen(true);
+  }, []);
+
+  const closeShortcutHelp = useCallback(() => {
+    setIsShortcutHelpOpen(false);
+  }, []);
+
+  useEffect(() => {
+    if (!isShortcutHelpOpen) {
+      return;
+    }
+
+    const trigger = shortcutTriggerRef.current;
+    shortcutCloseButtonRef.current?.focus();
+
+    return () => {
+      trigger?.focus({ preventScroll: true });
+      shortcutTriggerRef.current = null;
+    };
+  }, [isShortcutHelpOpen]);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === 'F5') {
+        if (
+          isTypingTarget(event.target) ||
+          document.querySelector('[role="dialog"][aria-modal="true"]')
+        ) {
+          return;
+        }
+
         event.preventDefault();
-        (
-          document.querySelector('[data-hotkey-primary="true"]') as
-            | HTMLButtonElement
-            | HTMLAnchorElement
-            | null
-        )?.click();
+        const primaryAction = Array.from(
+          document.querySelectorAll<HotkeyElement>('[data-hotkey-primary="true"]'),
+        ).find(isElementAvailable);
+
+        primaryAction?.click();
         return;
       }
 
       if (event.key === 'Escape') {
-        (
-          document.querySelector('[data-hotkey-dismiss="true"]') as
-            | HTMLButtonElement
-            | HTMLAnchorElement
-            | null
-        )?.click();
+        if (isShortcutHelpOpen) {
+          event.preventDefault();
+          closeShortcutHelp();
+          return;
+        }
+
+        if (mobileMenu) {
+          event.preventDefault();
+          setMobileMenu(null);
+          return;
+        }
+
+        const dismissActions = Array.from(
+          document.querySelectorAll<HotkeyElement>('[data-hotkey-dismiss="true"]'),
+        ).filter(isElementAvailable);
+        dismissActions.at(-1)?.click();
         return;
       }
 
-      if (event.key === '?' && !isTypingTarget(event.target)) {
+      if (
+        event.key === '?' &&
+        !isTypingTarget(event.target) &&
+        !document.querySelector('[role="dialog"][aria-modal="true"]')
+      ) {
         event.preventDefault();
-        setIsShortcutHelpOpen(true);
+        openShortcutHelp();
       }
     }
 
@@ -115,7 +227,7 @@ export function WorkbenchShell({
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, []);
+  }, [closeShortcutHelp, isShortcutHelpOpen, mobileMenu, openShortcutHelp]);
 
   const shellStyle = useMemo<React.CSSProperties>(() => {
     return {
@@ -127,25 +239,60 @@ export function WorkbenchShell({
     };
   }, [settings.visual]);
 
+  function handleShortcutDialogKeyDown(event: React.KeyboardEvent<HTMLElement>) {
+    if (event.key !== 'Tab' || !shortcutDialogRef.current) {
+      return;
+    }
+
+    const focusableElements = getFocusableElements(shortcutDialogRef.current);
+    if (focusableElements.length === 0) {
+      event.preventDefault();
+      return;
+    }
+
+    const firstElement = focusableElements[0];
+    const lastElement = focusableElements.at(-1) ?? firstElement;
+    const activeElement = document.activeElement;
+
+    if (event.shiftKey) {
+      if (activeElement === firstElement || !shortcutDialogRef.current.contains(activeElement)) {
+        event.preventDefault();
+        lastElement.focus();
+      }
+      return;
+    }
+
+    if (activeElement === lastElement || !shortcutDialogRef.current.contains(activeElement)) {
+      event.preventDefault();
+      firstElement.focus();
+    }
+  }
+
   return (
     <div className="workbench-shell" style={shellStyle}>
-      <aside className="workbench-sidebar" data-testid="workbench-sidebar">
+      <aside
+        aria-hidden={isShortcutHelpOpen ? true : undefined}
+        className="workbench-sidebar"
+        data-testid="workbench-sidebar"
+        inert={isShortcutHelpOpen ? true : undefined}
+      >
         <div className="workbench-brand">
           <p className="mystic-section-label">奇门量化分析系统</p>
-          <h1>奇门量化工作台</h1>
+          <p className="workbench-brand-title">奇门量化工作台</p>
           <p>聚焦吉格筛选与个股深度诊断的垂直分析界面。</p>
         </div>
 
-        <nav aria-label="主导航" className="workbench-nav" data-testid="workbench-primary-nav">
+        <nav
+          aria-label="主导航"
+          className="workbench-nav workbench-desktop-nav"
+          data-testid="workbench-desktop-nav"
+        >
           {NAV_ITEMS.map((item) => {
-            const isActive = item.matches.some((match) =>
-              match === '/'
-                ? pathname === '/' || pathname === '/dashboard'
-                : pathname.startsWith(match),
-            );
+            const isActive = matchesPath(pathname, item.matches);
 
             return (
               <Link
+                aria-current={isActive ? 'page' : undefined}
                 aria-label={item.label}
                 className={`workbench-nav-link ${isActive ? 'is-active' : ''}`}
                 href={item.href}
@@ -165,29 +312,199 @@ export function WorkbenchShell({
 
         <button
           className="workbench-shortcut-button"
-          onClick={() => setIsShortcutHelpOpen(true)}
+          onClick={(event) => openShortcutHelp(event.currentTarget)}
           type="button"
         >
           快捷键帮助
         </button>
+
+        <div className="workbench-mobile-navigation">
+          <nav
+            aria-label="移动主导航"
+            className="workbench-mobile-nav"
+            data-testid="workbench-mobile-nav"
+          >
+            <Link
+              aria-current={matchesPath(pathname, NAV_ITEMS[0].matches) ? 'page' : undefined}
+              aria-label="总览"
+              className={`workbench-mobile-nav-item ${
+                matchesPath(pathname, NAV_ITEMS[0].matches) ? 'is-active' : ''
+              }`}
+              href="/"
+            >
+              <span aria-hidden="true" className="workbench-mobile-nav-icon">📈</span>
+              <span>总览</span>
+            </Link>
+            <button
+              aria-controls="workbench-stock-selection-menu"
+              aria-current={isStockSelectionRoute ? 'page' : undefined}
+              aria-expanded={mobileMenu === 'stock-selection'}
+              aria-haspopup="menu"
+              aria-label="选股"
+              className={`workbench-mobile-nav-item ${isStockSelectionRoute ? 'is-active' : ''}`}
+              onClick={() =>
+                setMobileMenu((current) =>
+                  current === 'stock-selection' ? null : 'stock-selection',
+                )
+              }
+              type="button"
+            >
+              <span aria-hidden="true" className="workbench-mobile-nav-icon">🎯</span>
+              <span>选股</span>
+            </button>
+            <Link
+              aria-current={pathname.startsWith('/stock-pool') ? 'page' : undefined}
+              aria-label="股票池"
+              className={`workbench-mobile-nav-item ${
+                pathname.startsWith('/stock-pool') ? 'is-active' : ''
+              }`}
+              href="/stock-pool"
+            >
+              <span aria-hidden="true" className="workbench-mobile-nav-icon">📋</span>
+              <span>股票池</span>
+            </Link>
+            <Link
+              aria-current={pathname.startsWith('/diagnosis') ? 'page' : undefined}
+              aria-label="诊断"
+              className={`workbench-mobile-nav-item ${
+                pathname.startsWith('/diagnosis') ? 'is-active' : ''
+              }`}
+              href="/diagnosis"
+            >
+              <span aria-hidden="true" className="workbench-mobile-nav-icon">📊</span>
+              <span>诊断</span>
+            </Link>
+            <button
+              aria-controls="workbench-more-menu"
+              aria-current={isMoreRoute ? 'page' : undefined}
+              aria-expanded={mobileMenu === 'more'}
+              aria-haspopup="menu"
+              aria-label="更多"
+              className={`workbench-mobile-nav-item ${isMoreRoute ? 'is-active' : ''}`}
+              onClick={() =>
+                setMobileMenu((current) => (current === 'more' ? null : 'more'))
+              }
+              type="button"
+            >
+              <span aria-hidden="true" className="workbench-mobile-nav-icon">•••</span>
+              <span>更多</span>
+            </button>
+          </nav>
+
+          {mobileMenu === 'stock-selection' ? (
+            <div
+              aria-label="选股方式"
+              className="workbench-mobile-nav-menu"
+              id="workbench-stock-selection-menu"
+              role="menu"
+            >
+              <Link
+                aria-current={pathname.startsWith('/screen') ? 'page' : undefined}
+                aria-label="吉格筛选"
+                className="workbench-mobile-menu-item"
+                href="/screen"
+                onClick={() => setMobileMenu(null)}
+                role="menuitem"
+              >
+                <span aria-hidden="true">🔍</span>
+                <span>
+                  <strong>吉格筛选</strong>
+                  <small>四层滤网与奇门吉格</small>
+                </span>
+              </Link>
+              <Link
+                aria-current={pathname.startsWith('/strategy') ? 'page' : undefined}
+                aria-label="策略选股"
+                className="workbench-mobile-menu-item"
+                href="/strategy"
+                onClick={() => setMobileMenu(null)}
+                role="menuitem"
+              >
+                <span aria-hidden="true">🎯</span>
+                <span>
+                  <strong>策略选股</strong>
+                  <small>龙头、TDX 与涨停回溯</small>
+                </span>
+              </Link>
+            </div>
+          ) : null}
+
+          {mobileMenu === 'more' ? (
+            <div
+              aria-label="更多功能"
+              className="workbench-mobile-nav-menu"
+              id="workbench-more-menu"
+              role="menu"
+            >
+              <Link
+                aria-current={pathname.startsWith('/settings') ? 'page' : undefined}
+                aria-label="系统设置"
+                className="workbench-mobile-menu-item"
+                href="/settings"
+                onClick={() => setMobileMenu(null)}
+                role="menuitem"
+              >
+                <span aria-hidden="true">⚙️</span>
+                <span>
+                  <strong>系统设置</strong>
+                  <small>筛选、风控与显示配置</small>
+                </span>
+              </Link>
+              <button
+                aria-label="快捷键帮助"
+                className="workbench-mobile-menu-item"
+                onClick={(event) => openShortcutHelp(event.currentTarget)}
+                role="menuitem"
+                type="button"
+              >
+                <span aria-hidden="true">⌨️</span>
+                <span>
+                  <strong>快捷键帮助</strong>
+                  <small>查看全局键盘操作</small>
+                </span>
+              </button>
+            </div>
+          ) : null}
+        </div>
       </aside>
 
-      <main className="workbench-content">{children}</main>
+      <main
+        aria-hidden={isShortcutHelpOpen ? true : undefined}
+        aria-labelledby="workbench-page-title"
+        className="workbench-content"
+        inert={isShortcutHelpOpen ? true : undefined}
+      >
+        <h1 className="workbench-page-title" id="workbench-page-title">
+          {currentPageLabel}
+        </h1>
+        {children}
+      </main>
 
       {isShortcutHelpOpen ? (
         <div className="workbench-overlay">
-          <section className="workbench-dialog" role="dialog" aria-modal="true">
+          <section
+            aria-label="键盘快捷键帮助"
+            aria-modal="true"
+            className="workbench-dialog"
+            onKeyDown={handleShortcutDialogKeyDown}
+            ref={shortcutDialogRef}
+            role="dialog"
+          >
             <div className="flex items-start justify-between gap-4">
               <div>
                 <p className="mystic-section-label">快捷键</p>
-                <h2 className="mt-2 text-2xl font-semibold text-[var(--text-primary)]">
+                <h2
+                  className="mt-2 text-2xl font-semibold text-[var(--text-primary)]"
+                  id="workbench-shortcut-dialog-title"
+                >
                   键盘高效操作
                 </h2>
               </div>
               <button
                 className="mystic-chip"
                 data-hotkey-dismiss="true"
-                onClick={() => setIsShortcutHelpOpen(false)}
+                onClick={closeShortcutHelp}
+                ref={shortcutCloseButtonRef}
                 type="button"
               >
                 关闭

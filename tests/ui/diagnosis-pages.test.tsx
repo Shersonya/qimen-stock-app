@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { DiagnosisReportPageClient } from '@/components/DiagnosisReportPageClient';
@@ -79,6 +79,22 @@ describe('Diagnosis pages', () => {
     expect(mockPush).toHaveBeenCalledWith('/diagnosis/600519?from=%2Fdiagnosis');
   });
 
+  it('retries a failed initial diagnosis request', async () => {
+    const user = userEvent.setup();
+
+    mockedRequestQimenAnalysis
+      .mockRejectedValueOnce(new Error('暂时不可用'))
+      .mockResolvedValueOnce(getDemoQimenResponse('600519'));
+    mockPathname.mockReturnValue('/diagnosis/600519');
+
+    renderInWorkbench(<DiagnosisReportPageClient stockCode="600519" />);
+
+    await user.click(await screen.findByRole('button', { name: '重新生成诊断' }));
+
+    expect(await screen.findByTestId('diagnosis-conclusion-first')).toBeInTheDocument();
+    expect(mockedRequestQimenAnalysis).toHaveBeenCalledTimes(2);
+  });
+
   it('renders the five-step report, auxiliary view, and PDF export flow', async () => {
     const user = userEvent.setup();
     const demo = getDemoDiagnosisCase();
@@ -89,16 +105,76 @@ describe('Diagnosis pages', () => {
 
     renderInWorkbench(<DiagnosisReportPageClient stockCode="600519" />);
 
+    const conclusion = await screen.findByTestId('diagnosis-conclusion-first');
+
+    expect(conclusion).toHaveTextContent(`行动倾向 ${demo.diagnosis.actionLabel}`);
+    expect(conclusion).toHaveTextContent(`风险 ${demo.diagnosis.riskLevel}`);
+    expect(conclusion).toHaveTextContent(
+      `规则评分 ${demo.diagnosis.successProbability}/100`,
+    );
+    expect(conclusion).toHaveTextContent('不是胜率');
+    expect(within(conclusion).getAllByRole('listitem')).toHaveLength(3);
+    demo.diagnosis.decisionRationale.slice(0, 3).forEach((item) => {
+      expect(within(conclusion).getByText(item)).toBeInTheDocument();
+    });
+
     expect(await screen.findByText('全局定调')).toBeInTheDocument();
     expect(screen.getByText('用神定位')).toBeInTheDocument();
     expect(screen.getByText('三宫深度解析')).toBeInTheDocument();
     expect(screen.getByText('结构研判')).toBeInTheDocument();
     expect(screen.getByText('最终建议')).toBeInTheDocument();
     expect(
-      screen.getByText(`规则置信度 ${demo.diagnosis.successProbability}%`),
-    ).toBeInTheDocument();
-    expect(screen.getByText(`风险 ${demo.diagnosis.riskLevel}`)).toBeInTheDocument();
+      screen.getAllByText(`规则评分 ${demo.diagnosis.successProbability}/100`),
+    ).toHaveLength(2);
+    expect(screen.getAllByText(`风险 ${demo.diagnosis.riskLevel}`)).toHaveLength(2);
     expect(screen.getByText(demo.diagnosis.note)).toBeInTheDocument();
+
+    const desktopBoard = screen.getByTestId('diagnosis-palace-grid');
+    expect(
+      conclusion.compareDocumentPosition(desktopBoard) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    const stepNavigation = screen.getByRole('navigation', {
+      name: '诊断五步导航',
+    });
+    const stepLinks = within(stepNavigation).getAllByRole('link');
+    expect(stepLinks).toHaveLength(5);
+    expect(stepLinks.map((link) => link.getAttribute('href'))).toEqual([
+      '#diagnosis-step-1',
+      '#diagnosis-step-2',
+      '#diagnosis-step-3',
+      '#diagnosis-step-4',
+      '#diagnosis-step-5',
+    ]);
+
+    const reportTab = screen.getByRole('tab', { name: '诊断报告' });
+    const auxiliaryTab = screen.getByRole('tab', { name: '辅助视角' });
+    expect(reportTab).toHaveAttribute('id', 'diagnosis-report-tab');
+    expect(reportTab).toHaveAttribute('aria-controls', 'diagnosis-report-panel');
+    expect(reportTab).toHaveAttribute('tabindex', '0');
+    expect(auxiliaryTab).toHaveAttribute('tabindex', '-1');
+    expect(document.getElementById('diagnosis-report-panel')).not.toHaveAttribute('hidden');
+    expect(document.getElementById('diagnosis-auxiliary-panel')).toHaveAttribute('hidden');
+
+    reportTab.focus();
+    fireEvent.keyDown(reportTab, { key: 'ArrowRight' });
+    expect(auxiliaryTab).toHaveFocus();
+    expect(auxiliaryTab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel')).toHaveAttribute(
+      'aria-labelledby',
+      'diagnosis-auxiliary-tab',
+    );
+
+    fireEvent.keyDown(auxiliaryTab, { key: 'Home' });
+    expect(reportTab).toHaveFocus();
+    expect(reportTab).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.keyDown(reportTab, { key: 'End' });
+    expect(auxiliaryTab).toHaveFocus();
+    fireEvent.keyDown(auxiliaryTab, { key: 'ArrowLeft' });
+    expect(reportTab).toHaveFocus();
+    expect(reportTab).toHaveAttribute('aria-selected', 'true');
 
     await user.click(screen.getByRole('tab', { name: '辅助视角' }));
 
@@ -125,6 +201,13 @@ describe('Diagnosis pages', () => {
       '[grid-template-rows:repeat(3,minmax(14rem,auto))]',
     );
     expect(screen.queryByTestId('reference-board-grid')).not.toBeInTheDocument();
+
+    const palaceSelectionButtons = within(desktopBoard).getAllByTestId('qimen-palace');
+    expect(
+      palaceSelectionButtons.every(
+        (button) => button.tagName === 'BUTTON' && button.querySelector('button') === null,
+      ),
+    ).toBe(true);
 
     await user.click(screen.getByRole('tab', { name: '诊断报告' }));
     await user.click(screen.getByRole('button', { name: '导出 PDF' }));
@@ -167,10 +250,27 @@ describe('Diagnosis pages', () => {
       throw new Error('Demo 吉格宫位与移动端九宫卡片未对齐。');
     }
 
+    expect(patternPalaceCard.querySelectorAll('[data-mobile-core-field]')).toHaveLength(3);
+    expect(
+      Array.from(patternPalaceCard.querySelectorAll<HTMLElement>('*')).some((element) =>
+        ['text-[9px]', 'text-[10px]', 'text-[11px]'].some((className) =>
+          element.className.includes(className),
+        ),
+      ),
+    ).toBe(false);
+    for (const patternName of patternAnnotation.patternNames) {
+      expect(
+        within(screen.getByTestId('diagnosis-mobile-overview')).queryByText(patternName),
+      ).not.toBeInTheDocument();
+    }
+
     await user.click(patternPalaceCard);
 
     const detailCard = screen.getByTestId('diagnosis-mobile-detail-card');
     expect(patternPalaceCard).toHaveAttribute('aria-pressed', 'true');
+    ['天盘', '地盘', '外盘', '五行', '地支', '空亡'].forEach((label) => {
+      expect(within(detailCard).getByText(label)).toBeInTheDocument();
+    });
     for (const patternName of patternAnnotation.patternNames) {
       expect(within(detailCard).getByRole('button', { name: patternName })).toBeInTheDocument();
     }
@@ -229,6 +329,25 @@ describe('Diagnosis pages', () => {
     expect(mockPush).toHaveBeenCalledWith('/screen');
 
     await user.click(screen.getByRole('button', { name: '继续诊断其他股票' }));
+    expect(mockPush).toHaveBeenCalledWith('/diagnosis');
+  });
+
+  it('shows only one diagnosis-entry action when the report came from diagnosis', async () => {
+    const user = userEvent.setup();
+
+    mockSearchParams.mockReturnValue(new URLSearchParams('from=/diagnosis'));
+
+    renderInWorkbench(<DiagnosisReportPageClient stockCode="600519" />);
+
+    const returnButton = await screen.findByRole('button', {
+      name: '返回诊断入口',
+    });
+    expect(
+      screen.queryByRole('button', { name: '继续诊断其他股票' }),
+    ).not.toBeInTheDocument();
+
+    await user.click(returnButton);
+    expect(mockPush).toHaveBeenCalledTimes(1);
     expect(mockPush).toHaveBeenCalledWith('/diagnosis');
   });
 });

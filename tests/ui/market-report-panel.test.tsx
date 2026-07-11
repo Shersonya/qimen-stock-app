@@ -44,13 +44,25 @@ describe('MarketReportPanel historical validation', () => {
       <MarketReportPanel
         filters={null}
         items={getDemoMarketScreenResponse().items}
+        page={2}
+        pageSize={getDemoMarketScreenResponse().items.length}
         patternConfigOverride={patternConfigOverride}
         riskConfigOverride={riskConfigOverride}
+        total={50}
       />,
     );
 
+    expect(screen.getByText(/当前页 1 只 \/ 全部 50 只/)).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: '导出当前页 CSV（1 只）' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: '导出当前页 PDF（1 只）' }),
+    ).toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText('历史验证窗口'), '20');
-    await user.click(screen.getByRole('button', { name: '运行历史验证' }));
+    await user.click(
+      screen.getByRole('button', { name: '运行当前页历史验证（1 只）' }),
+    );
 
     expect(await screen.findByTestId('backtest-summary')).toHaveTextContent(
       '无前视验证口径',
@@ -81,5 +93,38 @@ describe('MarketReportPanel historical validation', () => {
       stock: getDemoMarketScreenResponse().items[0]?.stock,
     });
     expect(requestBody.items[0]).not.toHaveProperty('patternSummary');
+  });
+
+  it('retries a failed current-page historical validation', async () => {
+    const user = userEvent.setup();
+    const payload = getDemoBacktestResponse();
+
+    global.fetch = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => payload,
+      }) as typeof fetch;
+
+    renderInWorkbench(
+      <MarketReportPanel
+        filters={null}
+        items={getDemoMarketScreenResponse().items}
+        page={1}
+        pageSize={2}
+        total={20}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole('button', { name: '运行当前页历史验证（1 只）' }),
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('历史验证异常');
+    await user.click(screen.getByRole('button', { name: '重试历史验证' }));
+
+    expect(await screen.findByTestId('backtest-summary')).toBeInTheDocument();
+    expect(global.fetch).toHaveBeenCalledTimes(2);
   });
 });

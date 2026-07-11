@@ -29,6 +29,7 @@ type WorkspaceSettingsContextValue = {
   patternConfigOverride: ReturnType<typeof buildPatternConfigOverride>;
   riskConfigOverride: ReturnType<typeof buildRiskConfigOverride>;
   dragonHeadConfigOverride: ReturnType<typeof buildDragonHeadConfigOverride>;
+  persistenceStatus: 'loading' | 'saved' | 'error';
 };
 
 const WorkspaceSettingsContext = createContext<WorkspaceSettingsContextValue | null>(
@@ -44,6 +45,9 @@ export function WorkspaceSettingsProvider({
     createDefaultWorkspaceSettings(),
   );
   const [hydrated, setHydrated] = useState(false);
+  const [persistenceStatus, setPersistenceStatus] = useState<'loading' | 'saved' | 'error'>(
+    'loading',
+  );
 
   useEffect(() => {
     try {
@@ -54,6 +58,7 @@ export function WorkspaceSettingsProvider({
       }
     } catch {
       setSettings(createDefaultWorkspaceSettings());
+      setPersistenceStatus('error');
     } finally {
       setHydrated(true);
     }
@@ -65,14 +70,29 @@ export function WorkspaceSettingsProvider({
     }
 
     try {
+      setPersistenceStatus('loading');
       window.localStorage.setItem(
         WORKSPACE_SETTINGS_STORAGE_KEY,
         serializeWorkspaceSettings(settings),
       );
+      setPersistenceStatus('saved');
     } catch {
-      // Ignore persistence errors so analysis workflows stay available.
+      setPersistenceStatus('error');
     }
   }, [hydrated, settings]);
+
+  const patternConfigOverride = useMemo(
+    () => buildPatternConfigOverride(settings),
+    [settings],
+  );
+  const riskConfigOverride = useMemo(
+    () => buildRiskConfigOverride(settings),
+    [settings],
+  );
+  const dragonHeadConfigOverride = useMemo(
+    () => buildDragonHeadConfigOverride(settings),
+    [settings],
+  );
 
   const value = useMemo<WorkspaceSettingsContextValue>(() => {
     return {
@@ -90,11 +110,19 @@ export function WorkspaceSettingsProvider({
           return { ok: false, message: '导入内容不是有效的 JSON 配置。' };
         }
       },
-      patternConfigOverride: buildPatternConfigOverride(settings),
-      riskConfigOverride: buildRiskConfigOverride(settings),
-      dragonHeadConfigOverride: buildDragonHeadConfigOverride(settings),
+      patternConfigOverride,
+      riskConfigOverride,
+      dragonHeadConfigOverride,
+      persistenceStatus,
     };
-  }, [hydrated, settings]);
+  }, [
+    dragonHeadConfigOverride,
+    hydrated,
+    patternConfigOverride,
+    persistenceStatus,
+    riskConfigOverride,
+    settings,
+  ]);
 
   return (
     <WorkspaceSettingsContext.Provider value={value}>

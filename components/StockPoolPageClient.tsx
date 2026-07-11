@@ -2,6 +2,7 @@
 
 import { usePathname } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
+import type { KeyboardEvent } from 'react';
 
 import { BatchDiagnosisPanel } from '@/components/BatchDiagnosisPanel';
 import { DiagnosisCompareTable } from '@/components/DiagnosisCompareTable';
@@ -34,6 +35,7 @@ import {
   getSnapshots,
   importPool,
   removeFromPool,
+  restoreRemovedStock,
   saveSnapshot,
   setActivePool,
   addToPool,
@@ -44,6 +46,8 @@ import { buildDiagnosisPath } from '@/lib/ui';
 type StockPoolPageClientProps = {
   demoMode?: boolean;
 };
+
+type MobileSection = 'manager' | 'diagnosis' | 'history';
 
 type SnapshotComparison = {
   added: string[];
@@ -157,9 +161,11 @@ export function StockPoolPageClient({
   const [diagnosisError, setDiagnosisError] = useState<ApiError | null>(null);
   const [progress, setProgress] = useState<BatchDiagnosisProgress | null>(null);
   const [isRunningDiagnosis, setIsRunningDiagnosis] = useState(false);
-  const [mobileSection, setMobileSection] = useState<'manager' | 'diagnosis' | 'history'>(
-    'manager',
-  );
+  const [lastRemoval, setLastRemoval] = useState<{
+    poolId: string;
+    stockCodes: string[];
+  } | null>(null);
+  const [mobileSection, setMobileSection] = useState<MobileSection>('manager');
   const isMobileViewport = useIsMobileViewport();
 
   function syncPoolState(seedDemo = false) {
@@ -346,10 +352,13 @@ export function StockPoolPageClient({
       return;
     }
 
+    const stockCodes = [...selectedCodes];
+
     withPoolRefresh(() => {
-      removeFromPool(activePool.id, selectedCodes, 'manual');
+      removeFromPool(activePool.id, stockCodes, 'manual');
+      setLastRemoval({ poolId: activePool.id, stockCodes });
       setSelectedCodes([]);
-    }, `已从股票池移除 ${selectedCodes.length} 只股票。`);
+    }, `已从股票池移出 ${stockCodes.length} 只股票，可随时撤销。`);
   }
 
   function handleRemoveStock(stockCode: string) {
@@ -359,7 +368,31 @@ export function StockPoolPageClient({
 
     withPoolRefresh(() => {
       removeFromPool(activePool.id, [stockCode], 'manual');
-    }, `已移除 ${stockCode}。`);
+      setLastRemoval({ poolId: activePool.id, stockCodes: [stockCode] });
+    }, `已移出 ${stockCode}，可随时撤销。`);
+  }
+
+  function handleUndoRemoval() {
+    if (!lastRemoval) {
+      return;
+    }
+
+    withPoolRefresh(() => {
+      lastRemoval.stockCodes.forEach((stockCode) => {
+        restoreRemovedStock(lastRemoval.poolId, stockCode);
+      });
+      setLastRemoval(null);
+    }, '已恢复刚才移出的股票。');
+  }
+
+  function handleRestoreStock(stockCode: string) {
+    if (!activePool) {
+      return;
+    }
+
+    withPoolRefresh(() => {
+      restoreRemovedStock(activePool.id, stockCode);
+    }, `已将 ${stockCode} 恢复到当前股票池。`);
   }
 
   function handleUpdateDragonHeadReview(
@@ -495,24 +528,59 @@ export function StockPoolPageClient({
       id: 'history' as const,
       label: '历史留痕',
       shortLabel: '留痕',
-      hint: '剔除与快照',
+      hint: '移出与快照',
     },
   ];
   const activeMobileSection =
     mobileSectionItems.find((item) => item.id === mobileSection) ?? mobileSectionItems[0];
+
+  function handleMobileSectionKeyDown(
+    event: KeyboardEvent<HTMLButtonElement>,
+    currentSection: MobileSection,
+  ) {
+    const currentIndex = mobileSectionItems.findIndex(
+      (item) => item.id === currentSection,
+    );
+    let nextIndex: number | null = null;
+
+    if (event.key === 'ArrowRight') {
+      nextIndex = (currentIndex + 1) % mobileSectionItems.length;
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex =
+        (currentIndex - 1 + mobileSectionItems.length) % mobileSectionItems.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = mobileSectionItems.length - 1;
+    }
+
+    if (nextIndex === null) {
+      return;
+    }
+
+    const nextSection = mobileSectionItems[nextIndex];
+
+    if (!nextSection) {
+      return;
+    }
+
+    event.preventDefault();
+    setMobileSection(nextSection.id);
+    document.getElementById(`stock-pool-mobile-${nextSection.id}-tab`)?.focus();
+  }
 
   return (
     <section className="workbench-page" data-testid="stock-pool-page">
       <header className="workbench-page-header">
         <div>
           <p className="mystic-section-label">股票池</p>
-          <h2>本地股票池、批量诊断与历史快照工作台</h2>
+          <h2>观察池与批量诊断</h2>
           <p>
-            股票池以浏览器本地持久化为真源，支持跨页入池、导入导出、快照留痕和串行奇门诊断。
+            汇总不同策略发现的标的，统一完成批量诊断、历史对比和人工复核。
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <span className="mystic-chip">{demoMode ? 'Demo 股票池已就绪' : 'LocalStorage 持久化'}</span>
+          <span className="mystic-chip">{demoMode ? '演示股票池已就绪' : '仅保存在当前设备'}</span>
           <span className="mystic-chip">批量诊断</span>
           <span className="mystic-chip">快照对比</span>
         </div>
@@ -522,6 +590,26 @@ export function StockPoolPageClient({
         <div className="mt-6">
           <ErrorNotice error={error} title="股票池操作异常" />
         </div>
+      ) : null}
+
+      {lastRemoval ? (
+        <div
+          className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300/30 bg-amber-300/10 px-4 py-3 text-sm text-[var(--text-primary)]"
+          role="status"
+        >
+          <span>已移出 {lastRemoval.stockCodes.length} 只股票。</span>
+          <button className="mystic-chip" onClick={handleUndoRemoval} type="button">
+            撤销移出
+          </button>
+        </div>
+      ) : null}
+
+      {!isMobileViewport ? (
+        <nav aria-label="股票池分区" className="mt-6 flex flex-wrap gap-2">
+          <a className="mystic-chip" href="#pool-manager-section">股票管理</a>
+          <a className="mystic-chip" href="#pool-diagnosis-section">批量诊断</a>
+          <a className="mystic-chip" href="#pool-history-section">历史与快照</a>
+        </nav>
       ) : null}
 
       {isMobileViewport ? (
@@ -538,14 +626,18 @@ export function StockPoolPageClient({
             >
               {mobileSectionItems.map((item) => (
                 <button
+                  aria-controls={`stock-pool-mobile-${item.id}-panel`}
                   aria-label={item.label}
                   aria-selected={mobileSection === item.id}
                   className={`workbench-tab min-w-[5.4rem] flex-none px-4 py-3 text-center ${
                     mobileSection === item.id ? 'is-active' : ''
                   }`}
+                  id={`stock-pool-mobile-${item.id}-tab`}
                   key={item.id}
                   onClick={() => setMobileSection(item.id)}
+                  onKeyDown={(event) => handleMobileSectionKeyDown(event, item.id)}
                   role="tab"
+                  tabIndex={mobileSection === item.id ? 0 : -1}
                   type="button"
                 >
                   <span className="text-sm font-semibold">{item.shortLabel}</span>
@@ -564,74 +656,97 @@ export function StockPoolPageClient({
             </div>
           </section>
 
-          {mobileSection === 'manager' ? (
-            <PoolManagerPanel
-              activePool={activePool}
-              getDiagnosisHref={(stockCode) => buildDiagnosisPath(stockCode, pathname)}
-              importValue={importValue}
-              isDiagnosing={isRunningDiagnosis}
-              isImportOpen={isImportOpen}
-              mobileMode={isMobileViewport}
-              newPoolName={newPoolName}
-              onCreatePool={handleCreatePool}
-              onDeletePool={handleDeletePool}
-              onExportPool={handleExportPool}
-              onImportPool={handleImportPool}
-              onImportValueChange={setImportValue}
-              onNewPoolNameChange={setNewPoolName}
-              onRemoveSelected={handleRemoveSelected}
-              onRemoveStock={handleRemoveStock}
-              onUpdateDragonHeadReview={handleUpdateDragonHeadReview}
-              onRunStockDiagnosis={(stockCode) => {
-                void runDiagnosis([stockCode]);
-              }}
-              onSaveSnapshot={handleSaveSnapshot}
-              onSelectPool={handleSelectPool}
-              onToggleAll={handleToggleAll}
-              onToggleImport={() => setIsImportOpen((current) => !current)}
-              onToggleStock={handleToggleStock}
-              pools={pools}
-              selectedCodes={selectedCodes}
-            />
-          ) : null}
-
-          {mobileSection === 'diagnosis' ? (
-            <div className="space-y-6">
-              <BatchDiagnosisPanel
-                error={diagnosisError}
-                isRunning={isRunningDiagnosis}
-                onRunAll={() => {
-                  void runDiagnosis(activePool?.stocks.map((stock) => stock.stockCode) ?? []);
+          <div
+            aria-labelledby="stock-pool-mobile-manager-tab"
+            hidden={mobileSection !== 'manager'}
+            id="stock-pool-mobile-manager-panel"
+            role="tabpanel"
+            tabIndex={0}
+          >
+            {mobileSection === 'manager' ? (
+              <PoolManagerPanel
+                activePool={activePool}
+                getDiagnosisHref={(stockCode) => buildDiagnosisPath(stockCode, pathname)}
+                importValue={importValue}
+                isDiagnosing={isRunningDiagnosis}
+                isImportOpen={isImportOpen}
+                mobileMode={isMobileViewport}
+                newPoolName={newPoolName}
+                onCreatePool={handleCreatePool}
+                onDeletePool={handleDeletePool}
+                onExportPool={handleExportPool}
+                onImportPool={handleImportPool}
+                onImportValueChange={setImportValue}
+                onNewPoolNameChange={setNewPoolName}
+                onRemoveSelected={handleRemoveSelected}
+                onRemoveStock={handleRemoveStock}
+                onUpdateDragonHeadReview={handleUpdateDragonHeadReview}
+                onRunStockDiagnosis={(stockCode) => {
+                  void runDiagnosis([stockCode]);
                 }}
-                onRunSelected={() => {
-                  void runDiagnosis(selectedCodes);
-                }}
-                progress={progress}
-                selectedCount={selectedCodes.length}
-                staleCount={staleCount}
-                totalCount={activePool?.stocks.length ?? 0}
+                onSaveSnapshot={handleSaveSnapshot}
+                onSelectPool={handleSelectPool}
+                onToggleAll={handleToggleAll}
+                onToggleImport={() => setIsImportOpen((current) => !current)}
+                onToggleStock={handleToggleStock}
+                pools={pools}
+                selectedCodes={selectedCodes}
               />
+            ) : null}
+          </div>
 
-              {comparisonData.items.length > 0 ? (
-                <DiagnosisCompareTable data={comparisonData} />
-              ) : (
-                <section className="workbench-card" data-testid="diagnosis-compare-empty">
-                  <p className="mystic-section-label">诊断对比</p>
-                  <h3 className="mt-2 text-2xl font-semibold text-[var(--text-primary)]">
-                    等待批量诊断结果
-                  </h3>
-                  <p className="mt-3 text-sm text-[var(--text-secondary)]">
-                    先勾选股票并执行诊断，排序对比表会在这里展示得分、风险和规则置信度。
-                  </p>
-                </section>
-              )}
-            </div>
-          ) : null}
+          <div
+            aria-labelledby="stock-pool-mobile-diagnosis-tab"
+            hidden={mobileSection !== 'diagnosis'}
+            id="stock-pool-mobile-diagnosis-panel"
+            role="tabpanel"
+            tabIndex={0}
+          >
+            {mobileSection === 'diagnosis' ? (
+              <div className="space-y-6">
+                <BatchDiagnosisPanel
+                  error={diagnosisError}
+                  isRunning={isRunningDiagnosis}
+                  onRunAll={() => {
+                    void runDiagnosis(activePool?.stocks.map((stock) => stock.stockCode) ?? []);
+                  }}
+                  onRunSelected={() => {
+                    void runDiagnosis(selectedCodes);
+                  }}
+                  progress={progress}
+                  selectedCount={selectedCodes.length}
+                  staleCount={staleCount}
+                  totalCount={activePool?.stocks.length ?? 0}
+                />
 
-          {mobileSection === 'history' ? (
-            <div className="space-y-6">
+                {comparisonData.items.length > 0 ? (
+                  <DiagnosisCompareTable data={comparisonData} />
+                ) : (
+                  <section className="workbench-card" data-testid="diagnosis-compare-empty">
+                    <p className="mystic-section-label">诊断对比</p>
+                    <h3 className="mt-2 text-2xl font-semibold text-[var(--text-primary)]">
+                      等待批量诊断结果
+                    </h3>
+                    <p className="mt-3 text-sm text-[var(--text-secondary)]">
+                      先勾选股票并执行诊断，排序对比表会在这里展示得分、风险和规则评分。
+                    </p>
+                  </section>
+                )}
+              </div>
+            ) : null}
+          </div>
+
+          <div
+            aria-labelledby="stock-pool-mobile-history-tab"
+            hidden={mobileSection !== 'history'}
+            id="stock-pool-mobile-history-panel"
+            role="tabpanel"
+            tabIndex={0}
+          >
+            {mobileSection === 'history' ? (
+              <div className="space-y-6">
               <section className="workbench-card" data-testid="removed-stocks-panel">
-                <p className="mystic-section-label">已剔除股票</p>
+                <p className="mystic-section-label">已移出股票</p>
                 <h3 className="mt-2 text-2xl font-semibold text-[var(--text-primary)]">
                   {removedStocks.length} 条历史记录
                 </h3>
@@ -639,21 +754,26 @@ export function StockPoolPageClient({
                   <ul className="mt-5 space-y-3 text-sm text-[var(--text-secondary)]">
                     {removedStocks.slice().reverse().map((stock) => (
                       <li
-                        className="rounded-2xl border border-white/10 bg-black/10 px-4 py-3"
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-black/10 px-4 py-3"
                         key={`${stock.stockCode}-${stock.removeDate}`}
                       >
-                        <div className="font-semibold text-[var(--text-primary)]">
-                          {stock.stockCode} {stock.stockName}
+                        <div>
+                          <div className="font-semibold text-[var(--text-primary)]">
+                            {stock.stockCode} {stock.stockName}
+                          </div>
+                          <div className="mt-1 text-xs text-[var(--text-muted)]">
+                            {stock.removeReason} / {stock.removeDate}
+                          </div>
                         </div>
-                        <div className="mt-1 text-xs text-[var(--text-muted)]">
-                          {stock.removeReason} / {stock.removeDate}
-                        </div>
+                        <button className="mystic-chip" onClick={() => handleRestoreStock(stock.stockCode)} type="button">
+                          恢复入池
+                        </button>
                       </li>
                     ))}
                   </ul>
                 ) : (
                   <p className="mt-4 text-sm text-[var(--text-secondary)]">
-                    还没有剔除记录，手动移除股票后会在这里留痕。
+                    还没有移出记录，手动移出股票后会在这里留痕。
                   </p>
                 )}
               </section>
@@ -729,12 +849,13 @@ export function StockPoolPageClient({
                   </p>
                 )}
               </section>
-            </div>
-          ) : null}
+              </div>
+            ) : null}
+          </div>
         </div>
       ) : (
         <>
-          <div className="mt-6">
+          <div className="mt-6 min-w-0" id="pool-manager-section">
             <PoolManagerPanel
               activePool={activePool}
               getDiagnosisHref={(stockCode) => buildDiagnosisPath(stockCode, pathname)}
@@ -764,8 +885,8 @@ export function StockPoolPageClient({
             />
           </div>
 
-          <div className="mt-6 grid gap-6 xl:grid-cols-[1.2fr,0.8fr]">
-            <div className="space-y-6">
+          <div className="mt-6 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[minmax(0,1.2fr),minmax(0,0.8fr)]">
+            <div className="min-w-0 space-y-6" id="pool-diagnosis-section">
               <BatchDiagnosisPanel
                 error={diagnosisError}
                 isRunning={isRunningDiagnosis}
@@ -790,15 +911,15 @@ export function StockPoolPageClient({
                     等待批量诊断结果
                   </h3>
                   <p className="mt-3 text-sm text-[var(--text-secondary)]">
-                    先勾选股票并执行诊断，排序对比表会在这里展示得分、风险和规则置信度。
+                    先勾选股票并执行诊断，排序对比表会在这里展示得分、风险和规则评分。
                   </p>
                 </section>
               )}
             </div>
 
-            <aside className="space-y-6">
+            <aside className="min-w-0 space-y-6" id="pool-history-section">
               <section className="workbench-card" data-testid="removed-stocks-panel">
-                <p className="mystic-section-label">已剔除股票</p>
+                <p className="mystic-section-label">已移出股票</p>
                 <h3 className="mt-2 text-2xl font-semibold text-[var(--text-primary)]">
                   {removedStocks.length} 条历史记录
                 </h3>
@@ -806,21 +927,26 @@ export function StockPoolPageClient({
                   <ul className="mt-5 space-y-3 text-sm text-[var(--text-secondary)]">
                     {removedStocks.slice().reverse().map((stock) => (
                       <li
-                        className="rounded-2xl border border-white/10 bg-black/10 px-4 py-3"
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-black/10 px-4 py-3"
                         key={`${stock.stockCode}-${stock.removeDate}`}
                       >
-                        <div className="font-semibold text-[var(--text-primary)]">
-                          {stock.stockCode} {stock.stockName}
+                        <div>
+                          <div className="font-semibold text-[var(--text-primary)]">
+                            {stock.stockCode} {stock.stockName}
+                          </div>
+                          <div className="mt-1 text-xs text-[var(--text-muted)]">
+                            {stock.removeReason} / {stock.removeDate}
+                          </div>
                         </div>
-                        <div className="mt-1 text-xs text-[var(--text-muted)]">
-                          {stock.removeReason} / {stock.removeDate}
-                        </div>
+                        <button className="mystic-chip" onClick={() => handleRestoreStock(stock.stockCode)} type="button">
+                          恢复入池
+                        </button>
                       </li>
                     ))}
                   </ul>
                 ) : (
                   <p className="mt-4 text-sm text-[var(--text-secondary)]">
-                    还没有剔除记录，手动移除股票后会在这里留痕。
+                    还没有移出记录，手动移出股票后会在这里留痕。
                   </p>
                 )}
               </section>

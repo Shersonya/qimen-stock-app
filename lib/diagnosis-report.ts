@@ -89,7 +89,7 @@ export function createDiagnosisReportPrintHtml(
 
       <section>
         <h2>第四步：结构研判</h2>
-        <p>${escapeHtml(diagnosis.actionLabel)}，规则置信度 ${diagnosis.successProbability}% ，风险等级 ${escapeHtml(diagnosis.riskLevel)}。</p>
+        <p>${escapeHtml(diagnosis.actionLabel)}，规则评分 ${diagnosis.successProbability}/100，风险等级 ${escapeHtml(diagnosis.riskLevel)}。</p>
         <table>
           <thead>
             <tr><th>周期</th><th>趋势</th><th>要点</th></tr>

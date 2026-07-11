@@ -32,6 +32,10 @@ export function BatchDiagnosisPanel({
     progress && progress.total > 0
       ? Math.round((progress.completed / progress.total) * 100)
       : 0;
+  const isComplete = Boolean(
+    progress && progress.total > 0 && progress.completed >= progress.total,
+  );
+  const isPartial = Boolean(progress && progress.completed > 0 && !isComplete);
 
   return (
     <section className="workbench-card" data-testid="batch-diagnosis-panel">
@@ -87,7 +91,11 @@ export function BatchDiagnosisPanel({
         <p className="mt-3 text-sm text-[var(--text-secondary)]">
           {isRunning
             ? `正在诊断 ${progress?.currentStock ?? '...'}，失败 ${progress?.failed ?? 0} 条。`
-            : '尚未开始批量诊断。'}
+            : isComplete
+              ? `诊断已完成：成功 ${(progress?.completed ?? 0) - (progress?.failed ?? 0)}，失败 ${progress?.failed ?? 0}。`
+              : isPartial
+                ? `诊断已暂停：完成 ${progress?.completed ?? 0}，失败 ${progress?.failed ?? 0}。`
+                : '尚未开始批量诊断。'}
         </p>
       </div>
 

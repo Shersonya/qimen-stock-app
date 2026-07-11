@@ -3,11 +3,23 @@ import type { ApiError } from '@/lib/contracts/qimen';
 type ErrorNoticeProps = {
   error: ApiError;
   title?: string;
+  primaryAction?: {
+    label: string;
+    onClick: () => void;
+    disabled?: boolean;
+  };
+  secondaryAction?: {
+    label: string;
+    onClick: () => void;
+    disabled?: boolean;
+  };
 };
 
 export function ErrorNotice({
   error,
   title = '起局异常',
+  primaryAction,
+  secondaryAction,
 }: ErrorNoticeProps) {
   return (
     <div
@@ -19,6 +31,30 @@ export function ErrorNotice({
       </p>
       <p className="mt-2 text-lg font-semibold text-[#fff1dc]">{error.message}</p>
       <p className="mt-1 text-sm text-[#f4c7a7]/72">错误码：{error.code}</p>
+      {primaryAction || secondaryAction ? (
+        <div className="mt-4 flex flex-wrap gap-2">
+          {primaryAction ? (
+            <button
+              className="mystic-button-secondary"
+              disabled={primaryAction.disabled}
+              onClick={primaryAction.onClick}
+              type="button"
+            >
+              {primaryAction.label}
+            </button>
+          ) : null}
+          {secondaryAction ? (
+            <button
+              className="mystic-chip"
+              disabled={secondaryAction.disabled}
+              onClick={secondaryAction.onClick}
+              type="button"
+            >
+              {secondaryAction.label}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

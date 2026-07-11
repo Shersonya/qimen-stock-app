@@ -136,7 +136,7 @@ export function PoolManagerPanel({
       >
         <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
           <span className="mystic-chip">龙头 {review.strengthScore} 分</span>
-          <span className="mystic-chip">confidence {review.confidence}</span>
+          <span className="mystic-chip">数据可信度 {Math.round(review.confidence * 100)}%</span>
           <span className="mystic-chip">{formatManualStatus(review.manualStatus)}</span>
         </div>
         <p className="mt-2 text-xs leading-5 text-[var(--text-secondary)]">
@@ -188,7 +188,7 @@ export function PoolManagerPanel({
   }
 
   return (
-    <section className="workbench-card" data-testid="pool-manager-panel">
+    <section className="workbench-card min-w-0" data-testid="pool-manager-panel">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="mystic-section-label">股票池管理</p>
@@ -205,8 +205,11 @@ export function PoolManagerPanel({
         </div>
       </div>
 
-      <div className="mt-6 grid gap-4 xl:grid-cols-[minmax(0,0.85fr),minmax(0,1.15fr)]">
-        <section className="workbench-card workbench-subcard">
+      <div
+        className="mt-6 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,0.85fr),minmax(0,1.15fr)]"
+        data-testid="pool-manager-content-grid"
+      >
+        <section className="workbench-card workbench-subcard min-w-0">
           <p className="mystic-section-label">池切换与导入导出</p>
 
           <label className="mt-4 block">
@@ -297,7 +300,7 @@ export function PoolManagerPanel({
           ) : null}
         </section>
 
-        <section className="workbench-card workbench-subcard">
+        <section className="workbench-card workbench-subcard min-w-0">
           <p className="mystic-section-label">池内股票</p>
 
           {activePool?.stocks.length ? (
@@ -378,7 +381,7 @@ export function PoolManagerPanel({
                           onClick={() => onRemoveStock(stock.stockCode)}
                           type="button"
                         >
-                          剔除
+                          移出
                         </button>
                       </div>
                     </article>
@@ -453,7 +456,7 @@ export function PoolManagerPanel({
                                 onClick={() => onRemoveStock(stock.stockCode)}
                                 type="button"
                               >
-                                剔除
+                                移出
                               </button>
                             </div>
                           </td>
@@ -471,7 +474,7 @@ export function PoolManagerPanel({
                   onClick={onRemoveSelected}
                   type="button"
                 >
-                  剔除选中
+                  移出选中
                 </button>
                 <button className="mystic-button-secondary" onClick={onToggleAll} type="button">
                   {allSelected ? '取消全选' : '全选'}
@@ -480,7 +483,20 @@ export function PoolManagerPanel({
             </>
           ) : (
             <div className="mt-4 rounded-2xl border border-dashed border-white/10 bg-white/5 p-6 text-sm text-[var(--text-secondary)]">
-              当前池还是空的。你可以从策略选股页加入股票，或导入一份已有股票池 JSON。
+              <h4 className="text-lg font-semibold text-[var(--text-primary)]">
+                先从策略结果加入股票
+              </h4>
+              <p className="mt-2 leading-6">
+                可以前往策略选股添加候选，也可以导入已有股票池；首次加入时系统会自动创建观察池。
+              </p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Link className="mystic-button-primary" href="/strategy">
+                  去策略选股
+                </Link>
+                <button className="mystic-button-secondary" onClick={onToggleImport} type="button">
+                  导入已有股票池
+                </button>
+              </div>
             </div>
           )}
         </section>

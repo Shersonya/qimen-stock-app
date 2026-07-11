@@ -142,6 +142,7 @@ export type RemovedStock = {
   stockName: string;
   removeDate: string;
   removeReason: 'manual' | 'expired' | 'stop_loss';
+  stock?: PoolStock;
 };
 
 export type StockPool = {

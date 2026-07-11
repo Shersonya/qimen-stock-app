@@ -14,7 +14,7 @@ describe('createDiagnosisReportPrintHtml', () => {
     expect(html).toContain('第五步：最终建议');
     expect(html).toContain('贵州茅台');
     expect(html).toContain('股票上市时刻命盘');
-    expect(html).toContain('规则置信度');
+    expect(html).toContain('规则评分');
   });
 
   it('escapes unsafe values and falls back when deep diagnosis data is missing', () => {

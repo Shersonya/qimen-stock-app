@@ -41,12 +41,30 @@ describe('batch diagnosis components', () => {
     );
 
     expect(screen.getByTestId('batch-diagnosis-panel')).toHaveTextContent('有 2 条诊断结果超过 24 小时');
-    expect(screen.getByText(/尚未开始批量诊断/)).toBeInTheDocument();
+    expect(screen.getByText(/诊断已暂停：完成 8，失败 1/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '诊断选中 (3)' }));
 
     expect(onRunSelected).toHaveBeenCalled();
     expect(onRunAll).not.toHaveBeenCalled();
+  });
+
+  it('announces a completed run instead of returning to the idle label', () => {
+    renderInWorkbench(
+      <BatchDiagnosisPanel
+        progress={{
+          total: 3,
+          completed: 3,
+          failed: 1,
+          currentStock: '000003',
+          results: [],
+        }}
+        selectedCount={0}
+        totalCount={3}
+      />,
+    );
+
+    expect(screen.getByText('诊断已完成：成功 2，失败 1。')).toBeInTheDocument();
   });
 
   it('sorts the comparison table by different metrics', () => {
@@ -89,7 +107,7 @@ describe('batch diagnosis components', () => {
 
     expect(screen.getByTestId('diagnosis-compare-table')).toHaveTextContent('招商银行');
 
-    fireEvent.click(screen.getByRole('button', { name: '规则置信度' }));
+    fireEvent.click(screen.getByRole('button', { name: '规则评分' }));
 
     expect(screen.getByTestId('diagnosis-compare-table')).toHaveTextContent('待刷新');
   });

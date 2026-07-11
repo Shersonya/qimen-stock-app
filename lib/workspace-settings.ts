@@ -57,6 +57,55 @@ export type WorkspaceSettings = {
   dragonHead: DragonHeadSettings;
 };
 
+export const WORKSPACE_VISUAL_PRESETS: Array<{
+  id: 'classic-gold' | 'calm-teal' | 'high-contrast';
+  label: string;
+  visual: WorkspaceVisualSettings;
+}> = [
+  {
+    id: 'classic-gold',
+    label: '经典暗金',
+    visual: {
+      ratingColors: {
+        S: 'linear-gradient(135deg, rgba(211, 176, 92, 0.36), rgba(113, 85, 26, 0.16))',
+        A: 'linear-gradient(135deg, rgba(74, 168, 132, 0.28), rgba(20, 67, 55, 0.14))',
+        B: 'linear-gradient(135deg, rgba(91, 145, 214, 0.28), rgba(23, 51, 89, 0.14))',
+        C: 'transparent',
+      },
+      boardAccentColor: '#d8b35a',
+      boardStyle: 'focused',
+    },
+  },
+  {
+    id: 'calm-teal',
+    label: '冷静蓝绿',
+    visual: {
+      ratingColors: {
+        S: 'linear-gradient(135deg, rgba(64, 143, 181, 0.4), rgba(23, 67, 91, 0.18))',
+        A: 'linear-gradient(135deg, rgba(51, 167, 139, 0.34), rgba(17, 70, 60, 0.16))',
+        B: 'linear-gradient(135deg, rgba(92, 124, 196, 0.3), rgba(33, 48, 91, 0.16))',
+        C: 'linear-gradient(135deg, rgba(68, 83, 105, 0.22), rgba(25, 34, 48, 0.12))',
+      },
+      boardAccentColor: '#5fc8b5',
+      boardStyle: 'minimal',
+    },
+  },
+  {
+    id: 'high-contrast',
+    label: '高对比',
+    visual: {
+      ratingColors: {
+        S: 'linear-gradient(135deg, #493915, #1d2631)',
+        A: 'linear-gradient(135deg, #174438, #15262b)',
+        B: 'linear-gradient(135deg, #1a3c5c, #151f2b)',
+        C: 'linear-gradient(135deg, #242d3b, #131922)',
+      },
+      boardAccentColor: '#ffd978',
+      boardStyle: 'dense',
+    },
+  },
+];
+
 function createDefaultPatternMap(): Record<
   QimenAuspiciousPatternName,
   WorkspacePatternSetting
@@ -151,6 +200,8 @@ function createDefaultDragonHeadSettings(): DragonHeadSettings {
 }
 
 export function createDefaultWorkspaceSettings(): WorkspaceSettings {
+  const defaultVisual = WORKSPACE_VISUAL_PRESETS[0]!.visual;
+
   return {
     patternMap: createDefaultPatternMap(),
     thresholds: {
@@ -169,14 +220,8 @@ export function createDefaultWorkspaceSettings(): WorkspaceSettings {
       bullishUseShen: ['生门', '值符'],
     },
     visual: {
-      ratingColors: {
-        S: 'linear-gradient(135deg, rgba(211, 176, 92, 0.36), rgba(113, 85, 26, 0.16))',
-        A: 'linear-gradient(135deg, rgba(74, 168, 132, 0.28), rgba(20, 67, 55, 0.14))',
-        B: 'linear-gradient(135deg, rgba(91, 145, 214, 0.28), rgba(23, 51, 89, 0.14))',
-        C: 'transparent',
-      },
-      boardAccentColor: '#d8b35a',
-      boardStyle: 'focused',
+      ...defaultVisual,
+      ratingColors: { ...defaultVisual.ratingColors },
     },
     dragonHead: createDefaultDragonHeadSettings(),
   };
@@ -253,6 +298,23 @@ function sanitizeQimenThresholds(
 
 function toString(value: unknown, fallback: string) {
   return typeof value === 'string' && value.trim() ? value : fallback;
+}
+
+function sanitizeRatingBackground(
+  value: unknown,
+  rating: QimenStockRating,
+  fallback: string,
+) {
+  return typeof value === 'string' &&
+    WORKSPACE_VISUAL_PRESETS.some((preset) => preset.visual.ratingColors[rating] === value)
+    ? value
+    : fallback;
+}
+
+function sanitizeHexColor(value: unknown, fallback: string) {
+  return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value.trim())
+    ? value.trim().toLowerCase()
+    : fallback;
 }
 
 function sanitizeStringArray(value: unknown, fallback: string[]) {
@@ -475,12 +537,12 @@ export function sanitizeWorkspaceSettings(value: unknown): WorkspaceSettings {
     },
     visual: {
       ratingColors: {
-        S: toString(rawRatingColors.S, defaults.visual.ratingColors.S),
-        A: toString(rawRatingColors.A, defaults.visual.ratingColors.A),
-        B: toString(rawRatingColors.B, defaults.visual.ratingColors.B),
-        C: toString(rawRatingColors.C, defaults.visual.ratingColors.C),
+        S: sanitizeRatingBackground(rawRatingColors.S, 'S', defaults.visual.ratingColors.S),
+        A: sanitizeRatingBackground(rawRatingColors.A, 'A', defaults.visual.ratingColors.A),
+        B: sanitizeRatingBackground(rawRatingColors.B, 'B', defaults.visual.ratingColors.B),
+        C: sanitizeRatingBackground(rawRatingColors.C, 'C', defaults.visual.ratingColors.C),
       },
-      boardAccentColor: toString(
+      boardAccentColor: sanitizeHexColor(
         visual.boardAccentColor,
         defaults.visual.boardAccentColor,
       ),

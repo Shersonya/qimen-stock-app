@@ -31,6 +31,9 @@ import { ErrorNotice } from '@/components/ErrorNotice';
 type MarketReportPanelProps = {
   items: MarketScreenResultItem[];
   filters: MarketScreenFilters | null;
+  total?: number;
+  page?: number;
+  pageSize?: number;
   patternConfigOverride?: QimenPatternConfigOverride;
   riskConfigOverride?: QimenRiskConfigOverride;
 };
@@ -51,6 +54,17 @@ function downloadFile(filename: string, content: string, mimeType: string) {
   anchor.download = filename;
   anchor.click();
   URL.revokeObjectURL(url);
+}
+
+function appendCsvScope(content: string, scopeLabel: string) {
+  return content
+    .split('\n')
+    .map((line, index) => {
+      const scopeCell = index === 0 ? '数据口径' : scopeLabel;
+
+      return `${line},"${scopeCell.replaceAll('"', '""')}"`;
+    })
+    .join('\n');
 }
 
 function formatSignedPercent(value: number) {
@@ -77,6 +91,9 @@ function MetricCard({
 export function MarketReportPanel({
   items,
   filters,
+  total = items.length,
+  page = 1,
+  pageSize = items.length,
   patternConfigOverride,
   riskConfigOverride,
 }: MarketReportPanelProps) {
@@ -87,9 +104,11 @@ export function MarketReportPanel({
   const demoAutoplayRef = useRef(false);
   const stats = useMemo(() => buildMarketReportStats(items, filters), [filters, items]);
   const strategyLabel = useMemo(() => createStrategyLabel(filters), [filters]);
+  const scopeLabel = `当前页 ${items.length} 只 / 全部 ${total} 只`;
 
   async function handleRunBacktest() {
     setIsBacktesting(true);
+    setError(null);
 
     try {
       let payload: BacktestApiResponse | null = null;
@@ -142,8 +161,8 @@ export function MarketReportPanel({
   function handleExportCsv() {
     const timestamp = new Date().toISOString().slice(0, 10);
     downloadFile(
-      `qimen-market-report-${timestamp}.csv`,
-      createMarketReportCsv(items),
+      `qimen-market-report-page-${page}-${timestamp}.csv`,
+      appendCsvScope(createMarketReportCsv(items), scopeLabel),
       'text/csv;charset=utf-8',
     );
   }
@@ -156,13 +175,16 @@ export function MarketReportPanel({
     }
 
     popup.document.open();
-    popup.document.write(
-      createMarketReportPrintHtml({
+    const reportHtml = createMarketReportPrintHtml({
         items,
         stats,
         backtest,
-      }),
-    );
+      }).replace(
+        '<body>',
+        `<body><p><strong>数据口径：</strong>${scopeLabel}；本报告、统计和历史验证仅使用当前页数据。</p>`,
+      );
+
+    popup.document.write(reportHtml);
     popup.document.close();
     popup.focus();
     popup.print();
@@ -201,19 +223,25 @@ export function MarketReportPanel({
           <p className="mt-2 text-sm leading-7 text-[var(--text-secondary)]">
             {stats.brief}
           </p>
+          <p className="mt-2 text-sm font-semibold text-[var(--text-primary)]">
+            {scopeLabel} · 第 {page} 页（每页上限 {pageSize}）
+          </p>
+          <p className="mt-1 text-xs leading-6 text-[var(--text-muted)]">
+            页面统计、CSV、PDF 与历史验证均仅使用当前页 {items.length} 只标的，不代表全部 {total} 只结果。
+          </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <button className="mystic-chip" onClick={handleExportCsv} type="button">
-            导出 Excel(CSV)
+            导出当前页 CSV（{items.length} 只）
           </button>
           <button className="mystic-chip" onClick={handleExportPdf} type="button">
-            导出 PDF
+            导出当前页 PDF（{items.length} 只）
           </button>
         </div>
       </div>
 
       <div className="mt-4 grid gap-4 xl:grid-cols-4">
-        <MetricCard label="命中标的" value={`${stats.totalStocks}`} />
+        <MetricCard label="当前页命中标的" value={`${stats.totalStocks}`} />
         <MetricCard label="可执行标的" value={`${stats.eligibleStocks}`} />
         <MetricCard
           label="看多占比"
@@ -268,7 +296,8 @@ export function MarketReportPanel({
             </h4>
             <p className="mt-2 text-sm leading-7 text-[var(--text-secondary)]">
               对当前股票列表逐日重新起局，信号只使用当时可知信息，并与下一交易日结果对齐。
-              单次最多验证 {MAX_BACKTEST_ITEMS} 只，超出部分会明示列入未执行统计。
+              本次只验证当前页 {items.length} 只（全部命中 {total} 只）；单次最多验证{' '}
+              {MAX_BACKTEST_ITEMS} 只，超出部分会明示列入未执行统计。
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -288,14 +317,21 @@ export function MarketReportPanel({
               onClick={() => void handleRunBacktest()}
               type="button"
             >
-              {isBacktesting ? '验证中...' : '运行历史验证'}
+              {isBacktesting ? '验证中...' : `运行当前页历史验证（${items.length} 只）`}
             </button>
           </div>
         </div>
 
         {error ? (
           <div className="mt-4">
-            <ErrorNotice error={error} title="历史验证异常" />
+            <ErrorNotice
+              error={error}
+              primaryAction={{
+                label: '重试历史验证',
+                onClick: () => void handleRunBacktest(),
+              }}
+              title="历史验证异常"
+            />
           </div>
         ) : null}
 

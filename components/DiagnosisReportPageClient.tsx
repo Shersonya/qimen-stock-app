@@ -2,6 +2,7 @@
 
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
+import type { KeyboardEvent } from 'react';
 
 import { EstimatedProgressNotice } from '@/components/EstimatedProgressNotice';
 import { ErrorNotice } from '@/components/ErrorNotice';
@@ -36,6 +37,24 @@ const RETURN_TARGET_LABELS = {
 } as const;
 
 type ReturnTargetPath = keyof typeof RETURN_TARGET_LABELS;
+
+type DiagnosisTab = 'report' | 'auxiliary';
+
+const DIAGNOSIS_TABS: Array<{
+  id: DiagnosisTab;
+  label: string;
+}> = [
+  { id: 'report', label: '诊断报告' },
+  { id: 'auxiliary', label: '辅助视角' },
+];
+
+const DIAGNOSIS_STEPS = [
+  { index: 1, title: '全局定调' },
+  { index: 2, title: '用神定位' },
+  { index: 3, title: '三宫深度解析' },
+  { index: 4, title: '结构研判' },
+  { index: 5, title: '最终建议' },
+] as const;
 
 function resolveReturnTargetPath(value: string | null): ReturnTargetPath | null {
   if (!value) {
@@ -91,16 +110,21 @@ function downloadPrintDocument(title: string, html: string) {
 }
 
 function StepCard({
+  id,
   index,
   title,
   children,
 }: {
+  id: string;
   index: number;
   title: string;
   children: React.ReactNode;
 }) {
   return (
-    <section className="workbench-card workbench-step-card">
+    <section
+      className="workbench-card workbench-step-card scroll-mt-24"
+      id={id}
+    >
       <div className="workbench-step-head">
         <span className="workbench-step-index">{index}</span>
         <div>
@@ -127,8 +151,9 @@ export function DiagnosisReportPageClient({
   const [error, setError] = useState<ApiError | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [selectedPalaceIndex, setSelectedPalaceIndex] = useState<number | null>(null);
-  const [auxiliaryTab, setAuxiliaryTab] = useState<'report' | 'auxiliary'>('report');
+  const [auxiliaryTab, setAuxiliaryTab] = useState<DiagnosisTab>('report');
   const [selectedMarket, setSelectedMarket] = useState<Market>('SH');
+  const [requestVersion, setRequestVersion] = useState(0);
   const isMobileViewport = useIsMobileViewport();
   const returnTargetPath = useMemo(
     () => resolveReturnTargetPath(searchParams.get('from')),
@@ -141,6 +166,7 @@ export function DiagnosisReportPageClient({
 
     async function run() {
       setIsLoading(true);
+      setError(null);
 
       try {
         const nextResult = await requestQimenAnalysis({
@@ -179,7 +205,7 @@ export function DiagnosisReportPageClient({
     return () => {
       cancelled = true;
     };
-  }, [patternConfigOverride, stockCode]);
+  }, [patternConfigOverride, requestVersion, stockCode]);
 
   const selectedPalace = useMemo(() => {
     if (!result) {
@@ -203,9 +229,47 @@ export function DiagnosisReportPageClient({
     );
   }, [result?.deepDiagnosis, selectedPalace]);
 
+  function handleTabKeyDown(
+    event: KeyboardEvent<HTMLButtonElement>,
+    currentTab: DiagnosisTab,
+  ) {
+    const currentIndex = DIAGNOSIS_TABS.findIndex((tab) => tab.id === currentTab);
+    let nextIndex: number | null = null;
+
+    if (event.key === 'ArrowRight') {
+      nextIndex = (currentIndex + 1) % DIAGNOSIS_TABS.length;
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex =
+        (currentIndex - 1 + DIAGNOSIS_TABS.length) % DIAGNOSIS_TABS.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = DIAGNOSIS_TABS.length - 1;
+    }
+
+    if (nextIndex === null) {
+      return;
+    }
+
+    event.preventDefault();
+    const nextTab = DIAGNOSIS_TABS[nextIndex];
+
+    setAuxiliaryTab(nextTab.id);
+    document.getElementById(`diagnosis-${nextTab.id}-tab`)?.focus();
+  }
+
   return (
     <section className="workbench-page">
-      {error ? <ErrorNotice error={error} title="诊断加载失败" /> : null}
+      {error ? (
+        <ErrorNotice
+          error={error}
+          primaryAction={{
+            label: '重新生成诊断',
+            onClick: () => setRequestVersion((current) => current + 1),
+          }}
+          title="诊断加载失败"
+        />
+      ) : null}
       {isLoading && !result ? (
         <div className="workbench-card">
           <EstimatedProgressNotice
@@ -244,13 +308,15 @@ export function DiagnosisReportPageClient({
                   返回{returnTargetLabel}
                 </button>
               ) : null}
-              <button
-                className="mystic-button-secondary"
-                onClick={() => router.push('/diagnosis')}
-                type="button"
-              >
-                继续诊断其他股票
-              </button>
+              {returnTargetPath !== '/diagnosis' ? (
+                <button
+                  className="mystic-button-secondary"
+                  onClick={() => router.push('/diagnosis')}
+                  type="button"
+                >
+                  继续诊断其他股票
+                </button>
+              ) : null}
               <button
                 className="mystic-button-secondary"
                 onClick={() =>
@@ -265,6 +331,45 @@ export function DiagnosisReportPageClient({
               </button>
             </div>
           </header>
+
+          {result.deepDiagnosis ? (
+            <section
+              className="workbench-card mt-6"
+              data-testid="diagnosis-conclusion-first"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <p className="mystic-section-label">结论先行</p>
+                  <h3 className="mt-2 text-2xl font-semibold text-[var(--text-primary)]">
+                    行动倾向 {result.deepDiagnosis.actionLabel}
+                  </h3>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <span className="mystic-chip">风险 {result.deepDiagnosis.riskLevel}</span>
+                  <span className="mystic-chip">
+                    规则评分 {result.deepDiagnosis.successProbability}/100
+                  </span>
+                </div>
+              </div>
+              <p className="mt-4 text-sm leading-7 text-[var(--text-secondary)]">
+                该数值是显式启发式规则评分，不是胜率、收益概率或交易指令。
+              </p>
+              <div className="mt-4">
+                <p className="mystic-section-label">三条关键依据</p>
+                <ol className="mt-3 grid gap-3 text-sm leading-7 text-[var(--text-secondary)] lg:grid-cols-3">
+                  {result.deepDiagnosis.decisionRationale.slice(0, 3).map((item, index) => (
+                    <li
+                      className="rounded-[1rem] border border-[var(--border-soft)] bg-[var(--surface-overlay)] px-4 py-3"
+                      key={`${index}-${item}`}
+                    >
+                      <span className="mr-2 text-[var(--accent-strong)]">{index + 1}.</span>
+                      {item}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            </section>
+          ) : null}
 
           {isMobileViewport ? (
             <section className="mt-6 workbench-card" data-testid="diagnosis-mobile-board">
@@ -367,30 +472,58 @@ export function DiagnosisReportPageClient({
             </div>
           )}
 
-          <div className="mt-6 flex flex-wrap gap-2" role="tablist" aria-label="诊断标签">
-            <button
-              aria-selected={auxiliaryTab === 'report'}
-              className={`workbench-tab ${auxiliaryTab === 'report' ? 'is-active' : ''}`}
-              onClick={() => setAuxiliaryTab('report')}
-              role="tab"
-              type="button"
-            >
-              诊断报告
-            </button>
-            <button
-              aria-selected={auxiliaryTab === 'auxiliary'}
-              className={`workbench-tab ${auxiliaryTab === 'auxiliary' ? 'is-active' : ''}`}
-              onClick={() => setAuxiliaryTab('auxiliary')}
-              role="tab"
-              type="button"
-            >
-              辅助视角
-            </button>
+          <div
+            aria-label="诊断标签"
+            className="mt-6 flex flex-wrap gap-2"
+            role="tablist"
+          >
+            {DIAGNOSIS_TABS.map((tab) => {
+              const isActive = auxiliaryTab === tab.id;
+
+              return (
+                <button
+                  aria-controls={`diagnosis-${tab.id}-panel`}
+                  aria-selected={isActive}
+                  className={`workbench-tab ${isActive ? 'is-active' : ''}`}
+                  id={`diagnosis-${tab.id}-tab`}
+                  key={tab.id}
+                  onClick={() => setAuxiliaryTab(tab.id)}
+                  onKeyDown={(event) => handleTabKeyDown(event, tab.id)}
+                  role="tab"
+                  tabIndex={isActive ? 0 : -1}
+                  type="button"
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
 
-          {auxiliaryTab === 'report' ? (
-            <div className="mt-6 space-y-6" data-testid="diagnosis-report-view">
-              <StepCard index={1} title="全局定调">
+          <div
+            aria-labelledby="diagnosis-report-tab"
+            className="mt-6 space-y-6"
+            data-testid="diagnosis-report-view"
+            hidden={auxiliaryTab !== 'report'}
+            id="diagnosis-report-panel"
+            role="tabpanel"
+            tabIndex={0}
+          >
+              <nav
+                aria-label="诊断五步导航"
+                className="workbench-card flex flex-wrap gap-2"
+              >
+                {DIAGNOSIS_STEPS.map((step) => (
+                  <a
+                    className="mystic-chip"
+                    href={`#diagnosis-step-${step.index}`}
+                    key={step.index}
+                  >
+                    第 {step.index} 步：{step.title}
+                  </a>
+                ))}
+              </nav>
+
+              <StepCard id="diagnosis-step-1" index={1} title="全局定调">
                 <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
                   <div className="space-y-3 text-sm leading-7 text-[var(--text-secondary)]">
                     <p>{result.deepDiagnosis?.globalPattern.summary}</p>
@@ -417,7 +550,7 @@ export function DiagnosisReportPageClient({
                 </div>
               </StepCard>
 
-              <StepCard index={2} title="用神定位">
+              <StepCard id="diagnosis-step-2" index={2} title="用神定位">
                 <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
                   {result.deepDiagnosis?.useShen.map((item, index) => (
                     <article className="workbench-stat-tile" key={`${item.kind}-${item.palacePosition}-${index}`}>
@@ -436,7 +569,7 @@ export function DiagnosisReportPageClient({
                 </div>
               </StepCard>
 
-              <StepCard index={3} title="三宫深度解析">
+              <StepCard id="diagnosis-step-3" index={3} title="三宫深度解析">
                 <div className="grid gap-4 xl:grid-cols-3">
                   {result.deepDiagnosis?.palaceReadings.map((item, index) => (
                     <article className="workbench-card workbench-subcard" key={`${item.title}-${item.palacePosition}-${index}`}>
@@ -463,7 +596,7 @@ export function DiagnosisReportPageClient({
                 </div>
               </StepCard>
 
-              <StepCard index={4} title="结构研判">
+              <StepCard id="diagnosis-step-4" index={4} title="结构研判">
                 <div className="grid gap-4 xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
                   <article className="workbench-card workbench-subcard">
                     <p className="mystic-section-label">命盘结构倾向</p>
@@ -472,7 +605,7 @@ export function DiagnosisReportPageClient({
                     </h4>
                     <div className="mt-4 flex flex-wrap gap-2">
                       <span className="mystic-chip">
-                        规则置信度 {result.deepDiagnosis?.successProbability}%
+                        规则评分 {result.deepDiagnosis?.successProbability}/100
                       </span>
                       <span className="mystic-chip">
                         风险 {result.deepDiagnosis?.riskLevel}
@@ -507,7 +640,7 @@ export function DiagnosisReportPageClient({
                 </div>
               </StepCard>
 
-              <StepCard index={5} title="最终建议">
+              <StepCard id="diagnosis-step-5" index={5} title="最终建议">
                 <div className="grid gap-4 xl:grid-cols-2">
                   <article className="workbench-card workbench-subcard">
                     <p className="mystic-section-label">行动指南</p>
@@ -531,9 +664,17 @@ export function DiagnosisReportPageClient({
                   </article>
                 </div>
               </StepCard>
-            </div>
-          ) : (
-            <div className="mt-6 space-y-6" data-testid="diagnosis-aux-view">
+          </div>
+
+          <div
+            aria-labelledby="diagnosis-auxiliary-tab"
+            className="mt-6 space-y-6"
+            data-testid="diagnosis-aux-view"
+            hidden={auxiliaryTab !== 'auxiliary'}
+            id="diagnosis-auxiliary-panel"
+            role="tabpanel"
+            tabIndex={0}
+          >
               <section className="workbench-card">
                 <div className="flex items-start justify-between gap-4">
                   <div>
@@ -552,8 +693,7 @@ export function DiagnosisReportPageClient({
                 onMarketChange={setSelectedMarket}
                 selectedMarket={selectedMarket}
               />
-            </div>
-          )}
+          </div>
         </>
       ) : null}
     </section>

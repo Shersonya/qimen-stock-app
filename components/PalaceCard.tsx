@@ -1,7 +1,5 @@
 'use client';
 
-import type { KeyboardEvent } from 'react';
-
 import type {
   QimenPalace,
   QimenPatternPalaceAnnotation,
@@ -203,19 +201,8 @@ export function PalaceCard({
     onSelect(palace.index);
   }
 
-  function handleKeyDown(event: KeyboardEvent<HTMLElement>) {
-    if (event.key !== 'Enter' && event.key !== ' ') {
-      return;
-    }
-
-    event.preventDefault();
-    handleCardClick();
-  }
-
   return (
     <article
-      aria-label={`${palace.name}宫 ${palace.star}`}
-      aria-pressed={isInteractive ? isSelected : undefined}
       className={`group relative h-full overflow-hidden rounded-[1.1rem] border px-2.5 py-2.5 text-left transition sm:rounded-[1.25rem] sm:px-4 sm:py-4 ${
         isCenterPalace
           ? 'palace-card-center'
@@ -241,20 +228,34 @@ export function PalaceCard({
       } ${layoutMinHeightClass} ${resolveToneClass(annotation)} ${className}`}
       data-detail-mode={detailMode}
       data-pattern-tone={annotation?.tone ?? 'none'}
-      data-testid={testId}
-      onClick={isInteractive ? handleCardClick : undefined}
-      onKeyDown={isInteractive ? handleKeyDown : undefined}
+      data-testid={isInteractive ? undefined : testId}
       onPointerDown={
         isInteractive ? () => selectionMode && onSelectionDragStart() : undefined
       }
       onPointerEnter={
         isInteractive ? () => selectionMode && onSelectionEnter(palace.position) : undefined
       }
-      role={isInteractive ? 'button' : undefined}
-      tabIndex={isInteractive ? 0 : undefined}
     >
       <div className="pointer-events-none absolute inset-0 z-0 bg-[radial-gradient(circle_at_top,rgba(255,255,255,0.08),transparent_62%)] opacity-60" />
-      <div className="relative z-10 flex h-full flex-col gap-3 sm:gap-4">
+      {isInteractive ? (
+        <button
+          aria-label={`${palace.name}宫 ${palace.star}`}
+          aria-pressed={selectionMode ? isFilterSelected : isSelected}
+          className="absolute inset-0 z-[1] rounded-[1.1rem] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-strong)] focus-visible:ring-inset sm:rounded-[1.25rem]"
+          data-testid={testId}
+          onClick={handleCardClick}
+          type="button"
+        >
+          <span className="sr-only">
+            {selectionMode ? '切换宫位筛选' : '聚焦宫位'}
+          </span>
+        </button>
+      ) : null}
+      <div
+        className={`relative z-10 flex h-full flex-col gap-3 sm:gap-4 ${
+          isInteractive ? 'pointer-events-none' : ''
+        }`}
+      >
         <div className="flex items-start justify-between gap-2">
           <div>
             <p className="text-[11px] uppercase tracking-[0.24em] text-[var(--text-muted)] sm:tracking-[0.34em]">
@@ -418,7 +419,7 @@ export function PalaceCard({
               >
                 {patternNames.map((patternName) => (
                   <button
-                    className={`rounded-full border border-[var(--border-strong)] bg-black/10 text-[var(--text-primary)] transition hover:border-[var(--accent-soft)] ${
+                    className={`pointer-events-auto relative z-20 rounded-full border border-[var(--border-strong)] bg-black/10 text-[var(--text-primary)] transition hover:border-[var(--accent-soft)] ${
                       shouldUseComfortableDetailPanelLayout
                         ? 'px-3 py-1.5 text-[11px] leading-none'
                         : 'px-2.5 py-1 text-xs'

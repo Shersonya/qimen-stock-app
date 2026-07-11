@@ -186,8 +186,10 @@ export function DragonHeadPanel({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <span className="mystic-chip">{demoMode ? 'Demo 模式' : 'Live 降级模式'}</span>
-          <span className="mystic-chip">{activePoolName ? `当前池 ${activePoolName}` : '未创建股票池'}</span>
+          <span className="mystic-chip">{demoMode ? '演示数据' : '实时数据按需检查'}</span>
+          <span className="mystic-chip">
+            {activePoolName ? `当前池 ${activePoolName}` : '首次加入将自动建池'}
+          </span>
         </div>
       </div>
 
@@ -195,10 +197,11 @@ export function DragonHeadPanel({
         <button
           className="mystic-button-primary"
           data-hotkey-primary="true"
+          disabled={isLoading}
           onClick={() => void loadDragonHeadData()}
           type="button"
         >
-          加载龙头候选
+          {isLoading ? '加载中…' : '加载龙头候选'}
         </button>
         <button
           className="mystic-button-secondary"
@@ -229,7 +232,7 @@ export function DragonHeadPanel({
                 <p className="mystic-section-label">市场状态 / 主线切换</p>
                 <h4 className="mt-2 text-xl font-semibold text-[var(--text-primary)]">
                   {monitor.aiAdviceEnabled
-                    ? 'AI 建议可用'
+                    ? '策略建议可用'
                     : monitor.circuitBreaker.triggered
                       ? '熔断已触发'
                       : '关键数据不足，仅供观察'}
@@ -383,7 +386,7 @@ export function DragonHeadPanel({
                 候选强度表
               </h4>
               <p className="mt-2 text-sm text-[var(--text-secondary)]">
-                缺失实时因子会自动记 0，并在 confidence 与复核提示中明确展示。
+                缺失实时因子会自动记 0，并在数据可信度与复核提示中明确展示。
               </p>
             </div>
             {monitor ? (
@@ -398,7 +401,7 @@ export function DragonHeadPanel({
                 <tr>
                   <th>股票</th>
                   <th>标签</th>
-                  <th>强度 / 信心</th>
+                  <th>强度 / 数据可信度</th>
                   <th>缺失因子</th>
                   <th>复核</th>
                   <th>操作</th>
@@ -419,7 +422,7 @@ export function DragonHeadPanel({
                     <td>
                       <div>{item.strength.score} 分</div>
                       <div className="mt-1 text-sm text-[var(--text-secondary)]">
-                        confidence {item.strength.confidence}
+                        数据可信度 {Math.round(item.strength.confidence * 100)}%
                       </div>
                       {(() => {
                         const quality = getScoreQuality(item);

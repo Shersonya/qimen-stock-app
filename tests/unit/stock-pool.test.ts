@@ -71,12 +71,16 @@ describe('stock-pool service', () => {
 
     expect(removedPool?.stocks.map((item) => item.stockCode)).toEqual(['002594']);
     expect(removedPool?.removedStocks).toEqual([
-      {
+      expect.objectContaining({
         stockCode: '300750',
         stockName: '宁德时代',
         removeDate: '2026-03-21',
         removeReason: 'stop_loss',
-      },
+        stock: expect.objectContaining({
+          stockCode: '300750',
+          addReason: 'tdx_signal',
+        }),
+      }),
     ]);
 
     const snapshot = saveSnapshot(pool.id);
@@ -156,4 +160,3 @@ describe('stock-pool service', () => {
     expect(getSnapshots(pool.id)).toHaveLength(0);
   });
 });
-

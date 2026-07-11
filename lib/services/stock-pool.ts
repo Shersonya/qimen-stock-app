@@ -386,12 +386,14 @@ export function normalizeRemovedStock(value: unknown): RemovedStock | null {
   }
 
   const stockName = normalizeText(candidate.stockName) || stockCode;
+  const stock = normalizePoolStock(candidate.stock);
 
   return {
     stockCode,
     stockName,
     removeDate: normalizeDateString(candidate.removeDate),
     removeReason: normalizeRemoveReason(candidate.removeReason),
+    stock: stock?.stockCode === stockCode ? stock : undefined,
   };
 }
 
@@ -550,6 +552,7 @@ function removeStocksByCode(existing: PoolStock[], codes: string[]) {
       stockName: stock.stockName,
       removeDate: todayString(),
       removeReason: 'manual',
+      stock,
     });
 
     return false;
@@ -707,6 +710,61 @@ export function removeFromPool(
 
   pools[index] = updatedPool;
   persistPools(pools);
+
+  return clone(updatedPool);
+}
+
+export function restoreRemovedStock(poolId: string, stockCode: string) {
+  const normalizedPoolId = normalizePoolId(poolId);
+  const normalizedStockCode = normalizeStockCode(stockCode);
+
+  if (!normalizedPoolId || !normalizedStockCode) {
+    return null;
+  }
+
+  const pools = resolvePools();
+  const poolIndex = pools.findIndex((pool) => pool.id === normalizedPoolId);
+
+  if (poolIndex < 0) {
+    return null;
+  }
+
+  const pool = pools[poolIndex];
+  const removedIndex = pool.removedStocks.findLastIndex(
+    (item) => item.stockCode === normalizedStockCode,
+  );
+
+  if (removedIndex < 0) {
+    return clone(pool);
+  }
+
+  const removed = pool.removedStocks[removedIndex]!;
+  const market = normalizeMarket(undefined, removed.stockCode);
+  const restoredStock = removed.stock ?? (market
+    ? {
+        stockCode: removed.stockCode,
+        stockName: removed.stockName,
+        market,
+        addReason: 'manual' as const,
+        addDate: todayString(),
+        addSource: '从移出记录恢复',
+      }
+    : null);
+
+  if (!restoredStock) {
+    return clone(pool);
+  }
+
+  const updatedPool: StockPool = {
+    ...pool,
+    updatedAt: nowIsoString(),
+    stocks: mergeStockLists(pool.stocks, [restoredStock]),
+    removedStocks: pool.removedStocks.filter((_item, index) => index !== removedIndex),
+  };
+
+  pools[poolIndex] = updatedPool;
+  persistPools(pools);
+  writeActivePoolId(updatedPool.id);
 
   return clone(updatedPool);
 }
