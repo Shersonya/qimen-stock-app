@@ -1,3 +1,4 @@
+import { dailySnapshot } from '@/lib/services/snapshot';
 import {
   type LimitUpFilterRequest,
   type LimitUpFilterResponse,
@@ -248,6 +249,7 @@ function buildPagedResponse(
 }
 
 function buildBundledLimitUpResponse(args: {
+  edition?:ReturnType<typeof getBundledLimitUpSnapshot>;
   lookbackDays: number;
   minLimitUpCount: number;
   excludeST: boolean;
@@ -258,7 +260,7 @@ function buildBundledLimitUpResponse(args: {
   page: number;
   pageSize: number;
 }): LimitUpFilterResponse {
-  const bundled = getBundledLimitUpSnapshot();
+  const bundled = args.edition ?? getBundledLimitUpSnapshot();
   const effectiveLookbackDays = Math.min(args.lookbackDays, bundled.tradingDates.length);
   const activeTradingDates = new Set(bundled.tradingDates.slice(-effectiveLookbackDays));
   const filteredItems = bundled.items
@@ -302,7 +304,7 @@ function buildBundledLimitUpResponse(args: {
       meta: {
         source: 'bundled_snapshot',
         generatedAt: bundled.generatedAt,
-        notice: '实时涨停池暂不可用，当前结果来自内置 30 日涨停快照。',
+        notice: '收盘快照 '+bundled.filterDate+' · 覆盖最近 '+effectiveLookbackDays+' 个有数据交易日，非实时。',
       },
     },
     args.page,
@@ -464,7 +466,7 @@ function aggregateLimitUpCandidates(
       const existing = byStock.get(parsed.stockCode);
 
       if (existing) {
-        existing.limitUpDates.push(tradeDate);
+        if (!existing.limitUpDates.includes(tradeDate)) existing.limitUpDates.push(tradeDate);
         existing.latestPoolClose = parsed.latestPoolClose || existing.latestPoolClose;
         existing.latestPoolVolume = parsed.latestPoolVolume || existing.latestPoolVolume;
         existing.sector = parsed.sector ?? existing.sector;
@@ -539,6 +541,7 @@ async function finalizeLimitUpCandidate(
     latestClose,
     latestVolume,
     sector: candidate.sector,
+    ...(process.env.QIMEN_COLLECT === "1" ? {isNewStockCandidate: !hasEnoughTradingDays(historyLength)} : {}),
   };
 }
 
@@ -568,6 +571,8 @@ export async function filterLimitUpStocks(
     sortOrder,
   });
 
+  const edition=await dailySnapshot();
+  if(edition)return buildBundledLimitUpResponse({edition:edition.limit,lookbackDays,minLimitUpCount,excludeST,excludeKechuang,excludeNewStock,sortBy,sortOrder,page,pageSize});
   const cached = getCachedResponse(requestKey);
   if (cached) {
     return buildPagedResponse(cached.response, page, pageSize);

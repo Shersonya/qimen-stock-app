@@ -149,6 +149,11 @@ export async function requestBatchDiagnosis(
   return postJson<PoolStockDiagnosis[]>('/api/batch-diagnosis', request);
 }
 
+export async function requestDragonHeadSnapshot(request:DragonHeadMonitorRequest) {
+  if(isDemoMode())return {monitor:getDemoDragonHeadMonitorResponse(request.mode),candidates:getDemoDragonHeadCandidatesResponse(request.mode)};
+  return postJson<{monitor:DragonHeadMonitorResponse;candidates:DragonHeadCandidatesResponse}>('/api/dragon-head/snapshot',request);
+}
+
 export async function requestDragonHeadMonitor(
   request: DragonHeadMonitorRequest,
 ): Promise<DragonHeadMonitorResponse> {
@@ -167,4 +172,8 @@ export async function requestDragonHeadCandidates(
   }
 
   return postJson<DragonHeadCandidatesResponse>('/api/dragon-head/candidates', request);
+}
+
+export function requestHistory(stockCode:string){
+  return postJson<import('@/lib/services/stock-history').StockHistoryPoint[]>('/api/history',{stockCode});
 }

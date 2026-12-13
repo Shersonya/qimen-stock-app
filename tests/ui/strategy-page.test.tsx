@@ -24,6 +24,10 @@ jest.mock('next/navigation', () => ({
 }));
 
 jest.mock('@/lib/client-api', () => ({
+  requestDragonHeadSnapshot: async (payload: Parameters<typeof requestDragonHeadMonitor>[0])=>({
+    monitor: await mockedRequestDragonHeadMonitor(payload),
+    candidates: await mockedRequestDragonHeadCandidates(payload)
+  }),
   requestDragonHeadCandidates: jest.fn(),
   requestDragonHeadMonitor: jest.fn(),
   requestLimitUp: jest.fn(),

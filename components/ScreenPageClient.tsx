@@ -947,7 +947,7 @@ export function ScreenPageClient({ autostart = false }: PageProps) {
         <div>
           <p className="mystic-section-label">扫描反馈</p>
           <p className="mt-2 text-sm text-[var(--text-secondary)]">
-            这里会显示预计等待时间、已等待时长和异常状态，帮助用户判断这次全量筛选还要多久。
+            按当前条件对上市时刻盘评分，结果会标明样本日期和覆盖范围。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">

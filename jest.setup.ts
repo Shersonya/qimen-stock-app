@@ -21,3 +21,6 @@ jest.mock('next/link', () => ({
     return React.createElement('a', { ...props, href }, children);
   },
 }));
+
+// Provider tests explicitly exercise the network fallback instead of a production data file.
+jest.mock('@/lib/services/snapshot', () => ({dailySnapshot: async () => undefined}));

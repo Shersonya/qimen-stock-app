@@ -248,15 +248,25 @@ const smokeCases: SmokeCase[] = [
   },
   {
     kind: 'api',
+    name:'api:history',path:'/api/history',body:{stockCode:'600519'},
+    summarize:(payload)=>{
+      const rows=asArray(payload);
+      if(!rows.length||rows.length>90)throw Error('日线数量异常');
+      return {bars:rows.length,asOf:asRecord(rows.at(-1)).tradeDate};
+    },
+  },
+  {
+    kind:'api',
     name: 'api:backtest',
     path: '/api/backtest',
     body: {
-      items: [],
+      items: [{stock:{code:'600519',name:'贵州茅台',market:'SH',listingDate:'2001-08-27'}}],
       lookbackDays: 30,
     },
     summarize: (payload) => {
       const data = asRecord(payload);
       const summary = asRecord(data.summary);
+      if (!Number(summary.totalSamples)) throw new Error('回测未生成有效样本');
       return {
         samples: summary.totalSamples ?? null,
         hitRate: summary.hitRate ?? null,

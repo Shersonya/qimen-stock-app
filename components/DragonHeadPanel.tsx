@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { EstimatedProgressNotice } from '@/components/EstimatedProgressNotice';
-import { requestDragonHeadCandidates, requestDragonHeadMonitor } from '@/lib/client-api';
+import { requestDragonHeadSnapshot } from '@/lib/client-api';
 import type {
   DragonHeadCandidate,
   DragonHeadMode,
@@ -151,17 +151,9 @@ export function DragonHeadPanel({
     setError(null);
 
     try {
-      const [nextMonitor, nextCandidates] = await Promise.all([
-        requestDragonHeadMonitor({
-          mode: mockMode,
-          dragonHeadConfigOverride: dragonHeadConfig,
-        }),
-        requestDragonHeadCandidates({
-          mode: mockMode,
-          dragonHeadConfigOverride: dragonHeadConfig,
-        }),
-      ]);
-
+      const {monitor:nextMonitor, candidates:nextCandidates}=await requestDragonHeadSnapshot({
+        mode:mockMode, dragonHeadConfigOverride:dragonHeadConfig,
+      });
       setMonitor(nextMonitor);
       setCandidates(nextCandidates.items);
     } catch (nextError) {

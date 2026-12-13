@@ -1,3 +1,4 @@
+import { dailySnapshot } from '@/lib/services/snapshot';
 import type {
   MarketDashboardRequest,
   MarketDashboardResponse,
@@ -78,14 +79,33 @@ function createEmptyPatternHeat(): PatternHeat {
   };
 }
 
+export function marketClock(
+  config?: MarketDashboardRequest['patternConfigOverride'],
+  at = new Date(),
+) {
+  const currentBoard = generateQimenChart(at);
+  const currentBoardEvaluation = evaluateQimenAuspiciousPatterns(
+    toPatternInput(currentBoard),
+    config,
+  );
+  const { COMPOSITE, A, B } = currentBoardEvaluation.counts;
+  return {
+    currentBoard,
+    currentBoardEvaluation,
+    hasBAboveGE: COMPOSITE + A + B > 0,
+  };
+}
+
 export async function getMarketDashboard(
   request: MarketDashboardRequest = {},
 ): Promise<MarketDashboardResponse> {
-  const currentBoard = generateQimenChart(new Date());
-  const currentBoardEvaluation = evaluateQimenAuspiciousPatterns(
-    toPatternInput(currentBoard),
+  const { currentBoard, currentBoardEvaluation, hasBAboveGE } = marketClock(
     request.patternConfigOverride,
   );
+  const edition = await dailySnapshot();
+  const dragon = getDragonHeadMonitor({
+    dragonHeadConfigOverride: request.dragonHeadConfigOverride,
+  });
   let items: Awaited<ReturnType<typeof getMarketStockPool>> = [];
   let cacheMeta = getMarketStockPoolCacheMeta();
   let degradedByDataSource = false;
@@ -97,7 +117,10 @@ export async function getMarketDashboard(
     });
     cacheMeta = getMarketStockPoolCacheMeta();
   } catch (error) {
-    if (!(error instanceof AppError) || error.code !== ERROR_CODES.DATA_SOURCE_ERROR) {
+    if (
+      !(error instanceof AppError) ||
+      error.code !== ERROR_CODES.DATA_SOURCE_ERROR
+    ) {
       throw error;
     }
 
@@ -105,10 +128,8 @@ export async function getMarketDashboard(
     cacheMeta = getMarketStockPoolCacheMeta();
   }
 
-  const hasBAboveGE =
-    currentBoardEvaluation.counts.COMPOSITE > 0 ||
-    currentBoardEvaluation.counts.A > 0 ||
-    currentBoardEvaluation.counts.B > 0;
+  const ratingCounts = { S: 0, A: 0, B: 0, C: 0 };
+  for (const item of items) ratingCounts[item.patternSummary.rating]++;
   const patternHeat = items.reduce((acc, item) => {
     acc.COMPOSITE += item.patternSummary.counts.COMPOSITE;
     acc.A += item.patternSummary.counts.A;
@@ -117,20 +138,26 @@ export async function getMarketDashboard(
     return acc;
   }, createEmptyPatternHeat());
   const topSectors = countEntries(
-    items.map((item) => item.stock.sector || item.stock.market),
+    items.flatMap((item) =>
+      item.stock.sector && item.stock.sector !== '-' ? [item.stock.sector] : [],
+    ),
   ).slice(0, 5);
   const summary = hasBAboveGE
     ? `当前市场局评为 ${currentBoardEvaluation.rating} 级，${currentBoardEvaluation.corePatternsLabel || currentBoardEvaluation.summary}`
     : '当前市场局未见 B 级以上吉格，建议控制仓位并等待更清晰的共振信号。';
   const sourceNotice =
-    cacheMeta.source === 'bundled_limit_up_snapshot'
-      ? cacheMeta.notice ?? '当前全市场主样本源不可用，已切换到内置涨停活跃股样本。'
-      : null;
-  const dragonHead = await getDragonHeadMonitor({
-    dragonHeadConfigOverride: request.dragonHeadConfigOverride,
-  });
-
+    cacheMeta.source === 'daily_snapshot'
+      ? cacheMeta.notice
+      : cacheMeta.source === 'bundled_limit_up_snapshot'
+        ? (cacheMeta.notice ??
+          '当前全市场主样本源不可用，已切换到内置涨停活跃股样本。')
+        : null;
+  const dragonHead = await dragon;
   return {
+    chart: currentBoard,
+    indices: edition?.indices,
+    tradingDate: edition?.asOf,
+    ratingCounts,
     marketSignal: {
       hasBAboveGE,
       statusLabel: hasBAboveGE ? '有吉气' : '建议观望',
@@ -142,7 +169,9 @@ export async function getMarketDashboard(
           ? `${summary} ${sourceNotice}`
           : summary,
       referenceRating: currentBoardEvaluation.rating,
-      referencePatterns: currentBoardEvaluation.activeMatches.map((item) => item.name),
+      referencePatterns: currentBoardEvaluation.activeMatches.map(
+        (item) => item.name,
+      ),
     },
     patternHeat,
     topSectors,

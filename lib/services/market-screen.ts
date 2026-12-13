@@ -1,3 +1,4 @@
+import { dailySnapshot, dailyNotice } from '@/lib/services/snapshot';
 import {
   ERROR_CODES,
   type QimenPatternConfigOverride,
@@ -61,7 +62,7 @@ type CachedMarketScreenSnapshot = Omit<MarketScreenAnalysisSnapshot, 'stock'> & 
 type ScoredMarketScreenResult = MarketScreenResultItem & {
   patternSummary: NonNullable<MarketScreenResultItem['patternSummary']>;
 };
-type MarketPoolSource = 'live_market_pool' | 'bundled_limit_up_snapshot';
+type MarketPoolSource = 'live_market_pool' | 'bundled_limit_up_snapshot' | 'daily_snapshot';
 type MarketPoolBuildResult = {
   items: CachedMarketScreenSnapshot[];
   source: MarketPoolSource;
@@ -368,7 +369,7 @@ function getBundledMarketPool(): MarketPoolBuildResult {
   };
 }
 
-async function buildMarketStockPool(): Promise<MarketPoolBuildResult> {
+export async function buildMarketStockPool(): Promise<MarketPoolBuildResult> {
   try {
     const items = await fetchMarketPool();
 
@@ -437,6 +438,16 @@ export async function getMarketStockPool(args: {
   patternConfigOverride?: QimenPatternConfigOverride;
   riskConfigOverride?: QimenRiskConfigOverride;
 } = {}): Promise<ScoredMarketScreenResult[]> {
+  const edition = await dailySnapshot();
+  if (edition && marketPoolCache !== edition.market) {
+    marketPoolCache = edition.market;
+    marketPoolCacheUpdatedAt = Date.parse(edition.generatedAt);
+    marketPoolCacheSource = 'daily_snapshot';
+  }
+  if (edition) {
+    marketPoolCacheExpiresAt = Date.now() + MARKET_CACHE_TTL_MS;
+    marketPoolCacheNotice = dailyNotice(edition);
+  }
   if (marketPoolCache && Date.now() < marketPoolCacheExpiresAt) {
     return marketPoolCache
       .map((snapshot) =>
@@ -599,8 +610,9 @@ export async function screenMarketStocks(
     page,
     pageSize,
     items: matchedItems.slice(startIndex, startIndex + pageSize),
-    meta:
-      cacheMeta.source === 'bundled_limit_up_snapshot'
+    meta: cacheMeta.source === 'daily_snapshot'
+      ? {source: 'daily_snapshot', generatedAt:cacheMeta.updatedAt ?? undefined, notice:cacheMeta.notice ?? undefined}
+      : cacheMeta.source === 'bundled_limit_up_snapshot'
         ? {
             source: 'bundled_limit_up_snapshot',
             generatedAt: cacheMeta.updatedAt ?? undefined,

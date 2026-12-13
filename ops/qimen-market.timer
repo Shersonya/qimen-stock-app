@@ -1,0 +1,9 @@
+[Unit]
+Description=Archive daily Qimen close with a second pass
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 19,22:15:00 Asia/Shanghai
+Persistent=yes
+
+[Install]
+WantedBy=timers.target

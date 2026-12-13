@@ -562,30 +562,34 @@ async function buildLiveSnapshot(
   };
 }
 
+type Snapshot = Awaited<ReturnType<typeof buildLiveSnapshot>>;
+const snapshots=new Map<string,{expires:number;promise:Promise<Snapshot>}>();
+export function resetDragonHeadSnapshotCacheForTests(){snapshots.clear();}
+export async function getDragonHeadSnapshot(request:DragonHeadMonitorRequest={}):Promise<Snapshot>{
+  const mode=parseDragonHeadMode(request.mode,{allowMock:true});
+  if(mode!=='live')return {monitor:getDemoDragonHeadMonitorResponse(mode),candidates:getDemoDragonHeadCandidatesResponse(mode)};
+  const config=resolveDragonHeadSettings(request.dragonHeadConfigOverride);
+  const key=JSON.stringify(config);
+  const hit=snapshots.get(key);
+  if(hit && Date.now()<hit.expires)return hit.promise;
+  for(const [k,entry] of snapshots)if(entry.expires<=Date.now())snapshots.delete(k);
+  if(snapshots.size>=16)snapshots.delete(snapshots.keys().next().value!);
+  const promise=buildLiveSnapshot(config).catch(error=>{
+    if(snapshots.get(key)?.promise===promise)snapshots.delete(key);
+    throw error;
+  });
+  snapshots.set(key,{expires:Date.now()+15_000,promise});
+  return promise;
+}
+
 export async function getDragonHeadMonitor(
   request: DragonHeadMonitorRequest = {},
 ): Promise<DragonHeadMonitorResponse> {
-  const mode = parseDragonHeadMode(request.mode, { allowMock: true });
-  if (mode !== 'live') {
-    return getDemoDragonHeadMonitorResponse(mode);
-  }
-
-  const config = resolveDragonHeadSettings(request.dragonHeadConfigOverride);
-  const snapshot = await buildLiveSnapshot(config);
-
-  return snapshot.monitor;
+  return (await getDragonHeadSnapshot(request)).monitor;
 }
 
 export async function getDragonHeadCandidates(
   request: DragonHeadCandidatesRequest = {},
 ): Promise<DragonHeadCandidatesResponse> {
-  const mode = parseDragonHeadMode(request.mode, { allowMock: true });
-  if (mode !== 'live') {
-    return getDemoDragonHeadCandidatesResponse(mode);
-  }
-
-  const config = resolveDragonHeadSettings(request.dragonHeadConfigOverride);
-  const snapshot = await buildLiveSnapshot(config);
-
-  return snapshot.candidates;
+  return (await getDragonHeadSnapshot(request)).candidates;
 }

@@ -15,6 +15,7 @@ import { addToPool, createPool, getActivePool } from '@/lib/services/stock-pool'
 import { getShanghaiDateString } from '@/lib/utils/date';
 
 type StrategyPageClientProps = {
+  initialTab?: StrategyTab;
   demoMode?: boolean;
   mockMode?: DragonHeadMode;
 };
@@ -74,7 +75,7 @@ function subscribeToStrategyTab(onStoreChange: () => void) {
   };
 }
 
-export function StrategyPageClient({ demoMode = false, mockMode }: StrategyPageClientProps) {
+export function StrategyPageClient({ initialTab, demoMode = false, mockMode }: StrategyPageClientProps) {
   const { dragonHeadConfigOverride } = useWorkspaceSettings();
   const defaultTab: StrategyTab = demoMode ? 'dragonHead' : 'tdx';
   const persistedTab = useSyncExternalStore(
@@ -85,7 +86,7 @@ export function StrategyPageClient({ demoMode = false, mockMode }: StrategyPageC
     },
     () => defaultTab,
   );
-  const [selectedTab, setSelectedTab] = useState<StrategyTab | null>(null);
+  const [selectedTab, setSelectedTab] = useState<StrategyTab | null>(initialTab ?? null);
   const activeTab = selectedTab ?? persistedTab;
   const [activePool, setActivePool] = useState(() => getActivePool());
   const [toastMessage, setToastMessage] = useToast();

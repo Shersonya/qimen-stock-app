@@ -105,7 +105,7 @@ export async function getStockIntradaySpeed10m(
         accept: 'application/json,text/plain,*/*',
         referer: 'https://quote.eastmoney.com/',
       },
-    });
+    },1600);
   } catch {
     return null;
   }

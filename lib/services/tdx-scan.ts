@@ -1,3 +1,4 @@
+import { dailySnapshot } from '@/lib/services/snapshot';
 import type {
   TdxScanRequest,
   TdxScanResponse,
@@ -258,17 +259,18 @@ export function resetTdxScanCacheForTests() {
   scanCache = new Map();
 }
 
-async function buildScanSnapshot(
+export async function buildScanSnapshot(
   normalized: ReturnType<typeof normalizeRequest>,
   scanDate: string,
-): Promise<ScanCacheSnapshot> {
-  const universe = await getScanUniverse();
+  supplied?: ScanUniverse,
+) {
+  const universe = supplied ?? await getScanUniverse();
   let historyFailureCount = 0;
   let insufficientHistoryCount = 0;
 
   const settled = await mapWithConcurrency(universe.items, SCAN_CONCURRENCY, async (item) => {
     try {
-      const bars = await loadHistory(item);
+      const bars = (await loadHistory(item)).filter(bar=>!supplied||bar.date<=scanDate);
 
       if (bars.length < 120) {
         insufficientHistoryCount += 1;
@@ -378,6 +380,7 @@ async function buildScanSnapshot(
     items,
     universeSource: universe.source,
     universeSize: universe.items.length,
+    processedHistoryCount,
   };
 }
 
@@ -431,6 +434,17 @@ export async function scanTdxSignals(
   request: TdxScanRequest,
 ): Promise<TdxScanResponse> {
   const normalized = normalizeRequest(request);
+  const edition=await dailySnapshot();
+  if(edition){
+    const {scan,asOf}=edition;
+    const items=scan.items.filter(i=>
+      (normalized.signalType==='meiZhu'?i.meiZhu:normalized.signalType==='meiYangYang'?i.meiYangYang:true)
+      && (!normalized.requireMaUp||i.maUp) && (!normalized.requireFiveLinesBull||i.fiveLinesBull)
+      && i.biasRate<=normalized.maxBiasRate && i.signalStrength>=normalized.minSignalStrength);
+    const result=buildPagedResponse({items,scanDate:asOf,universeSource:'market_pool',universeSize:scan.processedHistoryCount},normalized.page,normalized.pageSize,true);
+    result.meta.notice=asOf+' 收盘信号 · 可计算日线 '+scan.processedHistoryCount+' / '+scan.universeSize+' 只，缺失及日线不足标的未纳入。';
+    return result;
+  }
   const scanDate = getShanghaiDateString();
   const { snapshot, cached } = await getOrBuildScanSnapshot(normalized, scanDate);
 

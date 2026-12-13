@@ -1,3 +1,4 @@
+import { dailySnapshot } from '@/lib/services/snapshot';
 import {
   runBacktest,
   type BacktestDirection,
@@ -114,8 +115,9 @@ function normalizeOverride<T>(value: unknown): T | undefined {
 }
 
 function normalizeRequest(request: BacktestRequest): NormalizedBacktestRequest {
-  const validItems = (Array.isArray(request.items) ? request.items : [])
-    .filter(isBacktestRequestItem);
+  const validItems = (Array.isArray(request.items) ? request.items : []).filter(
+    isBacktestRequestItem,
+  );
 
   return {
     items: validItems.slice(0, MAX_BACKTEST_ITEMS),
@@ -144,9 +146,12 @@ function shiftChinaDateLabel(dateLabel: string, offsetDays: number) {
   );
 }
 
-function resolveLastCompletedChinaDate(now: Date) {
+export function resolveLastCompletedChinaDate(now: Date) {
   const timeParts = Object.fromEntries(
-    CHINA_TIME_FORMATTER.formatToParts(now).map((part) => [part.type, part.value]),
+    CHINA_TIME_FORMATTER.formatToParts(now).map((part) => [
+      part.type,
+      part.value,
+    ]),
   );
   const minutes = Number(timeParts.hour) * 60 + Number(timeParts.minute);
   const today = toChinaDateLabel(now);
@@ -231,8 +236,38 @@ export function evaluateHistoricalSignal(
   };
 }
 
+export const getResearchHistory: typeof getStockDailyHistory = async (
+  code,
+  market,
+  options,
+) => {
+  const edition = await dailySnapshot();
+  const bars = edition?.history?.[code];
+  if (
+    bars &&
+    edition &&
+    edition.market.some(
+      (i) => i.stock.code === code && i.stock.market === market,
+    )
+  ) {
+    const selected = bars.filter(
+      (b) =>
+        b.tradeDate.replaceAll('-', '') >= (options?.beg ?? '') &&
+        b.tradeDate.replaceAll('-', '') <= (options?.end ?? '99991231'),
+    );
+    if (
+      selected.length >= 2 &&
+      selected.at(-1)?.tradeDate === edition.asOf &&
+      shiftChinaDateLabel(edition.asOf, 3).replaceAll('-', '') >=
+        (options?.end ?? '')
+    )
+      return selected;
+  }
+  return getStockDailyHistory(code, market, options);
+};
+
 const DEFAULT_DEPENDENCIES: BacktestServiceDependencies = {
-  getHistory: getStockDailyHistory,
+  getHistory: getResearchHistory,
   evaluateSignal: evaluateHistoricalSignal,
   now: () => new Date(),
 };
@@ -344,10 +379,14 @@ export async function runMarketScreenBacktest(
       let historyRows: StockHistoryPoint[];
 
       try {
-        historyRows = await dependencies.getHistory(item.stock.code, item.stock.market, {
-          beg: requestedRange.beg,
-          end: requestedRange.end,
-        });
+        historyRows = await dependencies.getHistory(
+          item.stock.code,
+          item.stock.market,
+          {
+            beg: requestedRange.beg,
+            end: requestedRange.end,
+          },
+        );
         // Do not trust an upstream provider to honor the requested end date.
         historyRows = historyRows.filter(
           (row) => row.tradeDate <= requestedRange.to,
@@ -395,8 +434,10 @@ export async function runMarketScreenBacktest(
   const evaluationsBySample = new Map(
     preparedSamples.map((item) => [item.sample.sampleId, item.evaluation]),
   );
-  const result = runBacktest(samples, (sample) =>
-    evaluationsBySample.get(sample.sampleId) ?? { direction: '观望' },
+  const result = runBacktest(
+    samples,
+    (sample) =>
+      evaluationsBySample.get(sample.sampleId) ?? { direction: '观望' },
   );
   const skippedStocks = stockRuns
     .map((run) => run.skippedReason)
@@ -415,11 +456,12 @@ export async function runMarketScreenBacktest(
     range: resolveEvaluatedRange(samples, requestedRange),
     strategyLabel: normalized.strategyLabel,
     predictionRule:
-      '逐个历史交易日 09:30 独立起局，仅使用股票静态信息与当时观察日，不复用当前页面预测。',
+      '逐个历史交易日 09:30 独立起局，同一时刻共用市场盘。各股分别验证次日涨跌，不复用当前页面预测。',
     methodology: {
       signalTiming: '观察交易日 09:30（Asia/Shanghai），每个样本重新计算信号。',
       outcomeWindow: '下一交易日的已完成收盘相对观察日收盘的方向与收益。',
-      returnPolicy: '涨信号按观察日收盘持有至下一交易日收盘；跌/观望信号按现金 0% 收益。',
+      returnPolicy:
+        '涨信号按观察日收盘持有至下一交易日收盘；跌/观望信号按现金 0% 收益。',
       benchmark: '相同股票、相同样本日的全持有一日收益均值。',
       caveats: [
         '未计手续费、滑点、涨跌停与成交可得性。',

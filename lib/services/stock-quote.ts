@@ -49,7 +49,7 @@ export async function getStockOpenPrice(
       headers: {
         accept: 'application/json,text/plain,*/*',
       },
-    });
+    },1800);
   } catch {
     throw new AppError(ERROR_CODES.DATA_SOURCE_ERROR, 502);
   }

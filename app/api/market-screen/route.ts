@@ -5,6 +5,7 @@ import type {
   MarketScreenSuccessResponse,
 } from '@/lib/contracts/qimen';
 import { toErrorResponse } from '@/lib/errors';
+import { marketClock } from '@/lib/services/market-dashboard';
 import { screenMarketStocks } from '@/lib/services/market-screen';
 import { readGuardedJson } from '@/lib/utils/api-guard';
 
@@ -18,7 +19,8 @@ export async function POST(request: NextRequest) {
 
     const result = await screenMarketStocks({
       filters: payload.filters,
-      marketSignal: payload.marketSignal,
+      marketSignal: payload.marketSignal?.hasBAboveGE===true
+        ? { hasBAboveGE:marketClock(payload.patternConfigOverride).hasBAboveGE } : payload.marketSignal,
       minRating: payload.minRating,
       onlyEligible: payload.onlyEligible,
       page: payload.page,

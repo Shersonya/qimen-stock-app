@@ -43,6 +43,9 @@ jobs:
       - name: Test with coverage
         run: npm run test:coverage
 
+      - name: Test local archive
+        run: python3 -B ops/test_archive.py
+
       - name: Build production bundle
         run: npm run build
 

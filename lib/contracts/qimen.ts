@@ -521,7 +521,7 @@ export type MarketScreenSuccessResponse = {
   pageSize: number;
   items: MarketScreenResultItem[];
   meta?: {
-    source: 'live_market_pool' | 'bundled_limit_up_snapshot';
+    source: 'live_market_pool' | 'bundled_limit_up_snapshot' | 'daily_snapshot';
     generatedAt?: string;
     notice?: string;
   };
@@ -538,6 +538,10 @@ export type MarketDashboardRequest = {
 };
 
 export type MarketDashboardResponse = {
+  chart?: QimenResult;
+  indices?: IndexSeries[];
+  tradingDate?: string;
+  ratingCounts?: Record<QimenStockRating, number>;
   marketSignal: {
     hasBAboveGE: boolean;
     statusLabel: '有吉气' | '建议观望';
@@ -567,7 +571,7 @@ export type MarketDashboardResponse = {
   cache: {
     cached: boolean;
     expiresAt: string | null;
-    source?: 'live_market_pool' | 'bundled_limit_up_snapshot';
+    source?: 'live_market_pool' | 'bundled_limit_up_snapshot' | 'daily_snapshot';
     notice?: string;
   };
   dragonHead: Pick<
@@ -688,3 +692,5 @@ export function getErrorMessage(code: ErrorCode): string {
       return '请求处理失败，请稍后重试。';
   }
 }
+
+export type IndexSeries={code:string;name:string;points:[string,number][]};

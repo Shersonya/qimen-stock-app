@@ -11,6 +11,7 @@ import { PlumResult } from '@/components/PlumResult';
 import { ReferenceBoardPanel } from '@/components/ReferenceBoardPanel';
 import { useWorkspaceSettings } from '@/components/providers/WorkspaceSettingsProvider';
 import { MobilePalaceExplorer } from '@/components/MobilePalaceExplorer';
+import {HistoryExplorer} from '@/components/HistoryExplorer';
 import { requestQimenAnalysis } from '@/lib/client-api';
 import type {
   ApiError,
@@ -146,7 +147,7 @@ export function DiagnosisReportPageClient({
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { patternConfigOverride } = useWorkspaceSettings();
+  const { patternConfigOverride,hydrated } = useWorkspaceSettings();
   const [result, setResult] = useState<QimenApiSuccessResponse | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -162,6 +163,7 @@ export function DiagnosisReportPageClient({
   const returnTargetLabel = returnTargetPath ? RETURN_TARGET_LABELS[returnTargetPath] : null;
 
   useEffect(() => {
+    if (!hydrated) return;
     let cancelled = false;
 
     async function run() {
@@ -205,7 +207,7 @@ export function DiagnosisReportPageClient({
     return () => {
       cancelled = true;
     };
-  }, [patternConfigOverride, requestVersion, stockCode]);
+  }, [hydrated,patternConfigOverride, requestVersion, stockCode]);
 
   const selectedPalace = useMemo(() => {
     if (!result) {
@@ -331,6 +333,7 @@ export function DiagnosisReportPageClient({
               </button>
             </div>
           </header>
+          <HistoryExplorer key={result.stock.code} code={result.stock.code} />
 
           {result.deepDiagnosis ? (
             <section

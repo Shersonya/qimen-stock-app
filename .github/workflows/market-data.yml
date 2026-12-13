@@ -1,0 +1,62 @@
+name: Market close
+on:
+  schedule:
+    - cron: '17 9 * * 1-5'
+  workflow_dispatch:
+
+concurrency: market-close
+permissions:
+  contents: read
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run market:collect
+      - uses: actions/upload-artifact@v4
+        with:
+          name: close
+          path: data/market-v2.json
+          retention-days: 2
+  publish:
+    needs: collect
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: market-data
+      - uses: actions/download-artifact@v4
+        with:
+          name: close
+          path: incoming
+      - name: Publish only a newer trading day
+        run: |
+          python3 - <<'PY'
+          import base64, gzip, json, pathlib
+          def read(path):
+              return json.loads(gzip.decompress(base64.b64decode(json.loads(path.read_text())['body'])))
+          src = pathlib.Path('incoming/market-v2.json')
+          dst = pathlib.Path('data/market-v2.json')
+          current, incoming = read(dst), read(src)
+          if incoming['asOf'] < current['asOf']:
+              raise ValueError('Refusing stale data')
+          if incoming['asOf'] > current['asOf']:
+              src.replace(dst)
+          PY
+          git add data/market-v2.json
+          if ! git diff --cached --quiet; then
+            git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Refresh verified market close"
+            git push origin HEAD:market-data
+          fi

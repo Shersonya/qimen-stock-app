@@ -1,0 +1,21 @@
+[Unit]
+Description=Archive Qimen daily close
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=qimen-market
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/python3 -I /usr/local/lib/qimen-market/archive.py
+MemoryHigh=320M
+MemoryMax=512M
+CPUQuota=100%
+TimeoutStartSec=90s
+Nice=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict

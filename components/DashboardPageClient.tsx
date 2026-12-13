@@ -1,479 +1,393 @@
 'use client';
-
+import { MarketBoard } from '@/components/MarketBoard';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
-
+import { useEffect, useId, useState } from 'react';
+import {
+  Activity,
+  ArrowRight,
+  ArrowUpRight,
+  ChartNoAxesColumn,
+  ChevronRight,
+  Compass,
+  Grid2X2,
+  RefreshCw,
+  ScanSearch,
+} from 'lucide-react';
 import { EstimatedProgressNotice } from '@/components/EstimatedProgressNotice';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { useWorkspaceSettings } from '@/components/providers/WorkspaceSettingsProvider';
 import { requestMarketDashboard } from '@/lib/client-api';
 import type {
   ApiError,
-  MarketDashboardResponse,
+  IndexSeries,
+  MarketDashboardResponse as Dashboard,
 } from '@/lib/contracts/qimen';
 import { buildDiagnosisPath } from '@/lib/ui';
 import { toApiError } from '@/lib/utils/api-error';
+import { isDemoMode } from '@/lib/demo-fixtures';
 
-function StatusCard({
-  data,
-}: {
-  data: MarketDashboardResponse['marketSignal'];
-}) {
+function IndexTile({ series }: { series: IndexSeries }) {
+  const id = useId();
+  const [hover, setHover] = useState<number | null>(null);
+  const points = series.points;
+  const prices = points.map((p) => p[1]);
+  const max = Math.max(...prices),
+    min = Math.min(...prices);
+  const idx = Math.min(hover ?? points.length - 1, points.length - 1);
+  const price = prices[idx],
+    delta = idx ? 100 * (price / prices[idx - 1] - 1) : 0;
+  const coords = prices.map((v, i) => [
+    (i * 208) / (prices.length - 1),
+    38 - (34 * (v - min)) / (max - min || 1),
+  ]);
+  const path = 'M' + coords.map((p) => p.join(',')).join(' L');
   return (
-    <article className="workbench-card workbench-hero-card">
-      <p className="mystic-section-label">今日市场吉气状态</p>
-      <div className="mt-4 flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h2 className="text-4xl font-semibold text-[var(--text-primary)]">
-            {data.statusLabel}
-          </h2>
-          <p className="mt-4 max-w-3xl text-sm leading-7 text-[var(--text-secondary)]">
-            {data.summary}
-          </p>
-        </div>
-        <div className="rounded-[1.25rem] border border-[var(--border-soft)] bg-[var(--surface-overlay)] px-4 py-4">
-          <p className="mystic-section-label">参考评级</p>
-          <p className="mt-3 text-3xl font-semibold text-[var(--text-primary)]">
-            {data.referenceRating}
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {data.referencePatterns.length > 0 ? (
-              data.referencePatterns.slice(0, 3).map((pattern, index) => (
-                <span className="mystic-chip" key={`${pattern}-${index}`}>
-                  {pattern}
-                </span>
-              ))
-            ) : (
-              <span className="mystic-chip">暂无 B 级以上吉格</span>
-            )}
+    <section
+      className={'gx-index ' + (delta >= 0 ? 'up' : 'down')}
+      onPointerLeave={() => setHover(null)}
+    >
+      <div>
+        <strong>{series.name}</strong>
+        <small>{hover === null ? series.code : points[idx][0].slice(5)}</small>
+      </div>
+      <div>
+        <b>{price.toFixed(2)}</b>
+        <span>
+          {delta > 0 ? '+' : ''}
+          {delta.toFixed(2)}%
+        </span>
+      </div>
+      <svg
+        viewBox="0 0 208 44"
+        preserveAspectRatio="none"
+        role="img"
+        aria-label={series.name + '近 ' + prices.length + ' 个交易日收盘走势'}
+        onPointerMove={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          setHover(
+            Math.max(
+              0,
+              Math.round(
+                ((e.clientX - r.left) / r.width) * (prices.length - 1),
+              ),
+            ),
+          );
+        }}
+      >
+        <defs>
+          <linearGradient id={id} x1="0" x2="0" y1="0" y2="1">
+            <stop stopColor="currentColor" stopOpacity=".24" />
+            <stop offset="1" stopColor="currentColor" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        <path d={path + ' L208 44 L0 44 Z'} fill={'url(#' + id + ')'} />
+        <path
+          d={path}
+          stroke="currentColor"
+          fill="none"
+          vectorEffect="non-scaling-stroke"
+          strokeWidth="1.6"
+        />
+        {hover !== null ? (
+          <path
+            d={'M' + coords[idx][0] + ' 0v44'}
+            stroke="currentColor"
+            strokeDasharray="3 2"
+          />
+        ) : null}
+        <circle
+          cx={coords[idx][0]}
+          cy={coords[idx][1]}
+          r="2.5"
+          fill="currentColor"
+        />
+      </svg>
+    </section>
+  );
+}
+
+function Breakdown({ data }: { data: Dashboard }) {
+  const counts = data.ratingCounts ?? data.patternHeat;
+  const sum = Object.values(counts).reduce((n, v) => n + v, 0) || 1;
+  const colors = ['#e4bd7b', '#6ed1b6', '#78a4cc', '#526671'];
+  let start = 0;
+  const gradient = Object.values(counts)
+    .map((n, i) => {
+      const a = start;
+      start += (100 * n) / sum;
+      return colors[i] + ' ' + a + '% ' + start + '%';
+    })
+    .join(',');
+  return (
+    <>
+      <article className="gx-panel" data-testid="dashboard-heat-chart">
+        <header>
+          <h3>
+            <Grid2X2 /> {data.ratingCounts ? '上市盘评级' : '吉格分布'}
+          </h3>
+          <small>样本分布</small>
+        </header>
+        <div className="gx-breakdown">
+          <div
+            className="gx-ring"
+            style={{ background: 'conic-gradient(' + gradient + ')' }}
+          >
+            <div>
+              <b>{data.universeSize.toLocaleString('en-US')}</b>
+              <small>样本总数</small>
+            </div>
+          </div>
+          <div>
+            {Object.entries(counts).map(([key, n], i) => (
+              <p key={key}>
+                <i style={{ background: colors[i] }} />
+                {key === 'COMPOSITE' ? '复合' : key + ' 级'} <b>{n}</b>
+                <small>{((100 * n) / sum).toFixed(1)}%</small>
+              </p>
+            ))}
           </div>
         </div>
-      </div>
-    </article>
-  );
-}
-
-function DecisionSummaryCard({
-  marketSignal,
-  dragonHead,
-}: {
-  marketSignal: MarketDashboardResponse['marketSignal'];
-  dragonHead: MarketDashboardResponse['dragonHead'];
-}) {
-  const availableSources = dragonHead.sourceStatus.filter((item) => item.available).length;
-  const canEnterScreen = marketSignal.hasBAboveGE;
-  const strategyAvailable = dragonHead.aiAdviceEnabled;
-  const summary = !canEnterScreen
-    ? '市场筛选条件暂未满足，建议先观察。'
-    : strategyAvailable
-      ? '市场允许筛选，策略数据完整，可进入候选复核。'
-      : '市场允许筛选，但策略关键数据不足，暂不提供仓位建议。';
-
-  return (
-    <article
-      className="workbench-card workbench-hero-card"
-      data-testid="dashboard-decision-summary"
-    >
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="max-w-3xl">
-          <p className="mystic-section-label">今日决策摘要</p>
-          <h3 className="mt-2 text-3xl font-semibold text-[var(--text-primary)]">
-            {canEnterScreen ? '可进入筛选流程' : '先观察市场环境'}
+      </article>
+      <article className="gx-panel" data-testid="dashboard-sector-chart">
+        <header>
+          <h3>
+            <ChartNoAxesColumn /> 行业分布
           </h3>
-          <p className="mt-3 text-sm leading-7 text-[var(--text-secondary)]">{summary}</p>
-        </div>
-        <Link
-          className="mystic-button-primary text-center"
-          href={canEnterScreen ? '/screen?autostart=1' : '/screen'}
-        >
-          {canEnterScreen ? '按默认条件开始筛选' : '查看筛选条件'}
-        </Link>
-      </div>
-      <div className="mt-5 grid gap-3 sm:grid-cols-3">
-        <div className="workbench-stat-tile">
-          <span className="text-sm text-[var(--text-secondary)]">市场环境</span>
-          <strong className="mt-2 block text-lg text-[var(--text-primary)]">
-            {canEnterScreen ? '市场允许筛选' : '市场条件不足'}
-          </strong>
-        </div>
-        <div className="workbench-stat-tile">
-          <span className="text-sm text-[var(--text-secondary)]">策略引擎</span>
-          <strong className="mt-2 block text-lg text-[var(--text-primary)]">
-            {strategyAvailable ? '策略建议可用' : '策略建议暂停'}
-          </strong>
-        </div>
-        <div className="workbench-stat-tile">
-          <span className="text-sm text-[var(--text-secondary)]">数据完整度</span>
-          <strong className="mt-2 block text-lg text-[var(--text-primary)]">
-            {availableSources}/{dragonHead.sourceStatus.length} 个来源
-          </strong>
-        </div>
-      </div>
-    </article>
-  );
-}
-
-function DonutHeatChart({
-  counts,
-}: {
-  counts: MarketDashboardResponse['patternHeat'];
-}) {
-  const actualTotal = counts.COMPOSITE + counts.A + counts.B + counts.C;
-  const total = actualTotal || 1;
-  const segments = [
-    { key: 'COMPOSITE', label: '复合', value: counts.COMPOSITE, color: '#d8b35a' },
-    { key: 'A', label: 'A', value: counts.A, color: '#75c6a3' },
-    { key: 'B', label: 'B', value: counts.B, color: '#7baef0' },
-    { key: 'C', label: 'C', value: counts.C, color: '#77829a' },
-  ] as const;
-  let accumulator = 0;
-  const radius = 58;
-  const circumference = 2 * Math.PI * radius;
-
-  return (
-    <article className="workbench-card" data-testid="dashboard-heat-chart">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <p className="mystic-section-label">全市场吉格热度</p>
-          <h3 className="mt-2 text-2xl font-semibold text-[var(--text-primary)]">
-            A / B / C / 复合分布
-          </h3>
-        </div>
-        <span className="mystic-chip">吉格命中 {actualTotal}</span>
-      </div>
-      <div className="mt-6 flex flex-wrap items-center gap-6">
-        <svg aria-label="全市场吉格热度环形图" className="h-40 w-40" viewBox="0 0 160 160">
-          <circle cx="80" cy="80" fill="none" opacity="0.2" r={radius} stroke="#28313d" strokeWidth="16" />
-          {segments.map((segment) => {
-            const dashLength = (segment.value / total) * circumference;
-            const strokeDasharray = `${dashLength} ${circumference - dashLength}`;
-            const strokeDashoffset = -accumulator;
-
-            accumulator += dashLength;
-
-            return (
-              <circle
-                cx="80"
-                cy="80"
-                fill="none"
-                key={segment.key}
-                r={radius}
-                stroke={segment.color}
-                strokeDasharray={strokeDasharray}
-                strokeDashoffset={strokeDashoffset}
-                strokeLinecap="round"
-                strokeWidth="16"
-                transform="rotate(-90 80 80)"
-              />
-            );
-          })}
-          <text fill="#f5ebd7" fontSize="16" textAnchor="middle" x="80" y="76">
-            吉格
-          </text>
-          <text fill="#f5ebd7" fontSize="26" fontWeight="700" textAnchor="middle" x="80" y="104">
-            {actualTotal}
-          </text>
-        </svg>
-        <div className="grid flex-1 gap-3 sm:grid-cols-2">
-          {segments.map((segment) => (
-            <div className="workbench-stat-tile" key={segment.key}>
-              <div className="flex items-center gap-2">
-                <span
-                  className="h-3 w-3 rounded-full"
-                  style={{ backgroundColor: segment.color }}
-                />
-                <span className="text-sm text-[var(--text-secondary)]">{segment.label}</span>
+          <small>已知行业 · 前五</small>
+        </header>
+        <div className="gx-sectors">
+          {data.topSectors.map((i) => (
+            <div key={i.label}>
+              <div>
+                <span title={i.label}>{i.label}</span>
+                <b>{i.count} 只</b>
               </div>
-              <p className="mt-3 text-2xl font-semibold text-[var(--text-primary)]">
-                {segment.value}
-              </p>
+              <div className="gx-track">
+                <i
+                  style={{
+                    width:
+                      (100 * i.count) / (data.topSectors[0].count || 1) + '%',
+                  }}
+                />
+              </div>
             </div>
           ))}
         </div>
-      </div>
-    </article>
-  );
-}
-
-function SectorBarChart({
-  items,
-}: {
-  items: MarketDashboardResponse['topSectors'];
-}) {
-  const maxValue = items[0]?.count ?? 1;
-
-  return (
-    <article className="workbench-card" data-testid="dashboard-sector-chart">
-      <p className="mystic-section-label">热点板块分布</p>
-      <h3 className="mt-2 text-2xl font-semibold text-[var(--text-primary)]">
-        吉格出现最多的前五行业
-      </h3>
-      <div className="mt-6 space-y-4">
-        {items.length > 0 ? (
-          items.map((item, index) => {
-            const label = item.label && item.label !== '-' ? item.label : '未分类';
-
-            return (
-            <div key={`${label}-${index}`}>
-              <div className="mb-2 flex items-center justify-between gap-3 text-sm">
-                <span className="text-[var(--text-secondary)]">{label}</span>
-                <span className="text-[var(--text-primary)]">{item.count}</span>
-              </div>
-              <div className="workbench-bar-track">
-                <div
-                  className="workbench-bar-fill"
-                  style={{ width: `${(item.count / maxValue) * 100}%` }}
-                />
-              </div>
-            </div>
-            );
-          })
-        ) : (
-          <p className="text-sm text-[var(--text-secondary)]">
-            当前样本源暂不可用，热点板块统计已降级为空。
-          </p>
-        )}
-      </div>
-    </article>
-  );
-}
-
-function QuickActions() {
-  return (
-    <article className="workbench-card">
-      <p className="mystic-section-label">快速操作区</p>
-      <h3 className="mt-2 text-2xl font-semibold text-[var(--text-primary)]">
-        一步进入主流程
-      </h3>
-      <div className="mt-6 grid gap-3">
-        <Link
-          className="mystic-button-primary text-center"
-          data-hotkey-primary="true"
-          href="/screen?autostart=1"
-        >
-          按默认条件开始筛选
-        </Link>
-        <Link className="mystic-button-secondary text-center" href="/diagnosis">
-          进入个股诊断
-        </Link>
-        <Link className="mystic-chip justify-center" href="/settings">
-          打开系统设置
-        </Link>
-      </div>
-    </article>
-  );
-}
-
-function DragonHeadStatusCard({
-  data,
-}: {
-  data: MarketDashboardResponse['dragonHead'];
-}) {
-  return (
-    <article className="workbench-card" data-testid="dashboard-dragon-head-card">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <p className="mystic-section-label">龙头博弈状态</p>
-          <h3 className="mt-2 text-2xl font-semibold text-[var(--text-primary)]">
-            {data.aiAdviceEnabled ? '策略建议可用' : '策略建议暂停'}
-          </h3>
-          <p className="mt-3 text-sm text-[var(--text-secondary)]">{data.summary}</p>
-        </div>
-        <span className="mystic-chip">指令 {data.trendSwitch.instruction}</span>
-      </div>
-      <div className="mt-5 grid gap-3 sm:grid-cols-3">
-        <div className="workbench-stat-tile">
-          <span className="text-sm text-[var(--text-secondary)]">新主线</span>
-          <p className="mt-2 text-xl font-semibold text-[var(--text-primary)]">
-            {data.positionAllocation.newLeaderPercent}%
-          </p>
-        </div>
-        <div className="workbench-stat-tile">
-          <span className="text-sm text-[var(--text-secondary)]">老核心</span>
-          <p className="mt-2 text-xl font-semibold text-[var(--text-primary)]">
-            {data.positionAllocation.oldCorePercent}%
-          </p>
-        </div>
-        <div className="workbench-stat-tile">
-          <span className="text-sm text-[var(--text-secondary)]">最高标</span>
-          <p className="mt-2 text-xl font-semibold text-[var(--text-primary)]">
-            {data.positionAllocation.topBoardPercent}%
-          </p>
-        </div>
-      </div>
-      <div className="mt-4 rounded-[1rem] border border-white/10 bg-white/5 p-4 text-sm text-[var(--text-secondary)]">
-        <p>{data.trendSwitch.summary}</p>
-        <p className="mt-2">
-          熔断{' '}
-          {data.circuitBreaker.triggered
-            ? '已触发'
-            : data.circuitBreaker.evaluable === false
-              ? '不可评估'
-              : '未触发'}{' '}
-          / 数据源{' '}
-          {data.sourceStatus.filter((item) => item.available).length}/{data.sourceStatus.length}
-        </p>
-      </div>
-    </article>
+      </article>
+    </>
   );
 }
 
 export function DashboardPageClient() {
   const pathname = usePathname();
-  const { patternConfigOverride, riskConfigOverride, dragonHeadConfigOverride } =
-    useWorkspaceSettings();
-  const [data, setData] = useState<MarketDashboardResponse | null>(null);
+  const {
+    hydrated,
+    patternConfigOverride,
+    riskConfigOverride,
+    dragonHeadConfigOverride,
+  } = useWorkspaceSettings();
+  const [data, setData] = useState<Dashboard | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [requestVersion, setRequestVersion] = useState(0);
-
+  const [loading, setLoading] = useState(true);
+  const [reload, setReload] = useState(0);
   useEffect(() => {
+    if (!hydrated) return;
     let cancelled = false;
-
     async function run() {
-      setIsLoading(true);
+      setLoading(true);
       setError(null);
-
       try {
-        const nextData = await requestMarketDashboard({
+        const result = await requestMarketDashboard({
           patternConfigOverride,
           riskConfigOverride,
           dragonHeadConfigOverride,
         });
-
         if (!cancelled) {
-          setData(nextData);
-          setError(null);
+          setData(result);
+          if (!isDemoMode())
+            try {
+              localStorage.setItem('gx:last-dashboard', JSON.stringify(result));
+            } catch {}
         }
-      } catch (nextError) {
+      } catch (e) {
         if (!cancelled) {
-          setData(null);
-          setError(toApiError(nextError, 'API_ERROR', '仪表盘加载失败，请稍后重试。'));
+          setError(toApiError(e, 'API_ERROR', '暂时无法更新市场数据。'));
+          try {
+            const last = localStorage.getItem('gx:last-dashboard');
+            if (last && !isDemoMode()) setData(JSON.parse(last));
+          } catch {}
         }
       } finally {
-        if (!cancelled) {
-          setIsLoading(false);
-        }
+        if (!cancelled) setLoading(false);
       }
     }
-
     void run();
-
     return () => {
       cancelled = true;
     };
-  }, [dragonHeadConfigOverride, patternConfigOverride, requestVersion, riskConfigOverride]);
-
-  const topStocks = useMemo(() => data?.topStocks ?? [], [data]);
-
+  }, [
+    hydrated,
+    patternConfigOverride,
+    riskConfigOverride,
+    dragonHeadConfigOverride,
+    reload,
+  ]);
+  const signal = data?.marketSignal;
+  const allowed = signal?.hasBAboveGE;
+  const strategy = data?.dragonHead.aiAdviceEnabled
+    ? '策略建议可用'
+    : '策略建议暂停';
   return (
-    <section className="workbench-page">
-      <header className="workbench-page-header">
+    <section className="workbench-page gx-home">
+      <header className="gx-title">
         <div>
-          <p className="mystic-section-label">市场仪表盘</p>
           <h2>奇门吉气总览</h2>
-          <p>围绕当前市场局、吉格热度和板块分布快速判断今天是否值得进入筛选主流程。</p>
+          <p>{data?.cache.notice ?? '当前时刻盘与上市日结构研究'}</p>
         </div>
-        {data ? (
-          <div className="mystic-chip">
-            更新于 {new Date(data.updatedAt).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' })}
-          </div>
-        ) : null}
+        <div className="gx-flex">
+          <button
+            type="button"
+            aria-label="刷新市场盘"
+            className="gx-icon"
+            disabled={loading}
+            onClick={() => setReload((r) => r + 1)}
+          >
+            <RefreshCw size={17} className={loading ? 'animate-spin' : ''} />
+          </button>
+          <Link
+            href="/screen?autostart=1"
+            className="gx-cta"
+            aria-label="按默认条件开始筛选"
+            data-hotkey-primary="true"
+          >
+            开始筛选 <ArrowRight size={16} />
+          </Link>
+        </div>
       </header>
-
       {error ? (
-        <div className="mt-6">
-          <ErrorNotice
-            error={error}
-            primaryAction={{
-              label: '重新加载仪表盘',
-              onClick: () => setRequestVersion((current) => current + 1),
-            }}
-            title="仪表盘加载失败"
-          />
-        </div>
+        <ErrorNotice
+          error={error}
+          primaryAction={{
+            label: '重新加载仪表盘',
+            onClick: () => setReload((x) => x + 1),
+          }}
+          title={
+            data
+              ? '更新失败，以下为上次浏览记录，当前状态未知'
+              : '仪表盘加载失败'
+          }
+        />
       ) : null}
-
-      {isLoading && !data ? (
-        <div className="workbench-card mt-6">
+      {!data && loading ? (
+        <div className="gx-panel">
           <EstimatedProgressNotice
-            description="正在汇总市场吉格热度、板块分布和高分样本，首屏会在数据返回后自动刷新。"
-            expectedDurationMs={6000}
+            title="市场仪表盘加载中"
+            description="正在读取收盘快照与当前时刻盘。"
+            expectedDurationMs={4000}
             expectedRangeLabel="4-8 秒"
             testId="dashboard-progress"
-            title="市场仪表盘加载中"
           />
         </div>
       ) : null}
-
-      {data ? (
-        <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1.5fr)_minmax(360px,0.85fr)]">
-          <div className="space-y-6">
-            {data.cache.notice ? (
-              <div className="rounded-[1.25rem] border border-[rgba(216,179,90,0.35)] bg-[rgba(216,179,90,0.12)] px-4 py-4 text-sm text-[var(--text-primary)]">
-                {data.cache.notice}
-              </div>
-            ) : null}
-            <DecisionSummaryCard
-              dragonHead={data.dragonHead}
-              marketSignal={data.marketSignal}
-            />
-            <StatusCard data={data.marketSignal} />
-            <DragonHeadStatusCard data={data.dragonHead} />
-            <div className="grid gap-6 xl:grid-cols-2">
-              <DonutHeatChart counts={data.patternHeat} />
-              <SectorBarChart items={data.topSectors} />
-            </div>
+      {data && signal ? (
+        <>
+          <div className="gx-indices">
+            {data.indices?.map((i) => (
+              <IndexTile series={i} key={i.code} />
+            ))}
           </div>
-
-          <div className="space-y-6">
-            <QuickActions />
-            <article className="workbench-card" data-testid="dashboard-top-stocks">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="mystic-section-label">高分标的</p>
-                  <h3 className="mt-2 text-2xl font-semibold text-[var(--text-primary)]">
-                    上市命盘结构优先项
-                  </h3>
-                </div>
-                <span className="mystic-chip">基于上市时刻盘 · 样本 {data.universeSize}</span>
-              </div>
-              <div className="mt-4 space-y-3">
-                {topStocks.length > 0 ? (
-                  topStocks.map((item) => (
-                    <div className="workbench-list-row" key={item.code}>
-                      <div>
-                        <p className="font-semibold text-[var(--text-primary)]">
-                          {item.name}
-                        </p>
-                        <p className="mt-1 text-sm text-[var(--text-secondary)]">
-                          {item.code}
-                          {item.sector ? ` · ${item.sector}` : ''}
-                        </p>
-                      </div>
-                      <div className="text-right">
-                        <p className="font-semibold text-[var(--text-primary)]">
-                          {item.rating} / {item.totalScore}
-                        </p>
-                        <Link
-                          className="mystic-chip mt-2 inline-flex"
-                          href={buildDiagnosisPath(item.code, pathname)}
-                        >
-                          查看诊断
-                        </Link>
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  <p className="text-sm text-[var(--text-secondary)]">
-                    当前没有可展示的高分样本，等全市场样本源恢复后会自动刷新。
-                  </p>
-                )}
-              </div>
+          <div className="gx-main-grid">
+            <article
+              className="gx-panel gx-board"
+              data-testid="dashboard-decision-summary"
+            >
+              <header>
+                <h3>
+                  <Compass /> {error ? '历史市场盘' : '当前市场盘'}
+                </h3>
+                <span className="gx-tag">
+                  <span>{signal.statusLabel}</span> · {signal.referenceRating}{' '}
+                  级
+                </span>
+              </header>
+              {data.chart ? (
+                <MarketBoard board={data.chart} />
+              ) : (
+                <p>{signal.summary}</p>
+              )}
+              <footer>
+                <strong>
+                  {error
+                    ? '离线记录'
+                    : allowed
+                      ? '市场允许筛选'
+                      : '市场条件不足'}
+                </strong>
+                <span>
+                  {Array.from(new Set(signal.referencePatterns)).join(' · ') ||
+                    '未见 B 级以上吉格'}
+                </span>
+                <span className="sr-only">{strategy}</span>
+              </footer>
             </article>
+            <article
+              className="gx-panel gx-ranking"
+              data-testid="dashboard-top-stocks"
+            >
+              <header>
+                <h3>
+                  <ScanSearch /> 高分标的
+                </h3>
+                <Link href="/screen">
+                  全部筛选 <ChevronRight size={14} />
+                </Link>
+              </header>
+              <p>基于上市时刻盘 · 按规则评分排序</p>
+              <div className="rank-head">
+                <span>股票名称 / 代码</span>
+                <span>评级</span>
+                <span>评分</span>
+                <span />
+              </div>
+              {data.topStocks.map((s, i) => (
+                <Link
+                  className="gx-rank"
+                  key={s.code}
+                  href={buildDiagnosisPath(s.code, pathname)}
+                >
+                  <div>
+                    <small>0{i + 1}</small>
+                    <div>
+                      <strong>{s.name}</strong>
+                      <small>{s.code}</small>
+                    </div>
+                  </div>
+                  <span>
+                    <b>{s.rating}</b>
+                  </span>
+                  <strong>{s.totalScore}</strong>
+                  <ArrowUpRight size={16} />
+                </Link>
+              ))}
+              {!data.topStocks.length ? <p>本期暂无高分标的</p> : null}
+            </article>
+            <Breakdown data={data} />
           </div>
-        </div>
+          <article
+            className="gx-panel gx-dragon"
+            data-testid="dashboard-dragon-head-card"
+          >
+            <Activity />
+            <div>
+              <h3>龙头博弈 · {strategy}</h3>
+              <p>{data.dragonHead.summary}</p>
+            </div>
+            <Link href="/strategy?tab=dragonHead">
+              查看策略 <ArrowRight size={15} />
+            </Link>
+          </article>
+        </>
       ) : null}
     </section>
   );

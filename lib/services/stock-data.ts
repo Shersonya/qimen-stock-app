@@ -1,3 +1,4 @@
+import { dailySnapshot } from '@/lib/services/snapshot';
 import {
   DEFAULT_LISTING_TIME,
   DEFAULT_TIME_SOURCE,
@@ -56,7 +57,7 @@ export function isStStockName(stockName: string): boolean {
 }
 
 function validateStockCode(stockCode: string): string {
-  const normalized = stockCode.trim();
+  const normalized = typeof stockCode==='string'?stockCode.trim():'';
 
   if (!/^\d{6}$/.test(normalized)) {
     throw new AppError(ERROR_CODES.INVALID_STOCK_CODE, 400);
@@ -265,6 +266,9 @@ export async function getStockListingInfo(
   stockCode: string,
 ): Promise<StockListingData> {
   const normalizedCode = validateStockCode(stockCode);
+  const saved=(await dailySnapshot())?.market.find(i=>i.stock.code===normalizedCode)?.stock;
+  if(saved)return {code:saved.code,name:saved.name,listingDate:saved.listingDate,market:saved.market,
+    listingTime:DEFAULT_LISTING_TIME,timeSource:DEFAULT_TIME_SOURCE};
   const directSurveyPayload = await fetchSurvey(normalizedCode);
   const directSurveyCode = directSurveyPayload ? extractSurveyCode(directSurveyPayload) : null;
   const directSurveyName = directSurveyPayload ? extractSurveyName(directSurveyPayload) : null;

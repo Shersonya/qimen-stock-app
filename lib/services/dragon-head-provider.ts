@@ -203,10 +203,13 @@ function createLiveIntradayQuoteProvider(): IntradayQuoteProvider {
         minSignalStrength: 0,
       };
       const payload = await scanTdxSignals(request);
+      const time=new Date(Date.now()+8*3600000);
+      const minutes=time.getUTCHours()*60+time.getUTCMinutes();
+      const inSession=time.getUTCDay()%6!==0 && ((minutes>=580&&minutes<=690)||(minutes>=790&&minutes<=900));
       const speedResults = await Promise.all(
         payload.items.map(async (item) => ({
           stockCode: item.stockCode,
-          speed10m: await getStockIntradaySpeed10m(item.stockCode, item.market),
+          speed10m: !inSession && payload.meta.notice?.includes("收盘信号") ? null : await getStockIntradaySpeed10m(item.stockCode, item.market),
         })),
       );
       const speedByCode = new Map(
@@ -247,7 +250,7 @@ function createLiveIntradayQuoteProvider(): IntradayQuoteProvider {
           asOf,
           source: speedResolvedCount > 0 ? 'tdx_daily_proxy+eastmoney_minute' : 'tdx_daily_proxy',
           available: true,
-          degradedReason: `量比与涨幅来自日线代理，${speedNote}`,
+          degradedReason: `${payload.scanDate} 收盘样本，量比与涨幅来自日线代理，${speedNote}`,
         },
       };
     },
@@ -301,7 +304,7 @@ function createLiveSectorBreadthProvider(): SectorBreadthProvider {
           source: 'limit_up_sector_proxy',
           available: true,
           degradedReason:
-            '板块带动比使用涨停样本与日线代理数据估算；30 日累计涨停次数只代表活跃度，不代表连续板高度。',
+            payload.filterDate+' · 板块带动比使用涨停样本与日线代理数据估算，'+payload.lookbackDays+' 日累计涨停次数不代表连续板高度。',
         },
       };
     },

@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
+    "market:collect": "QIMEN_COLLECT=1 tsx scripts/collect-market.ts",
     "dev": "next dev",
     "prebuild": "node scripts/generate-deploy-probe.mjs && tsx scripts/generate-reference-boards.ts && tsx scripts/generate-demo-qimen-fixtures.ts",
     "build": "next build",
@@ -10,7 +11,7 @@
     "generate:references": "tsx scripts/generate-reference-boards.ts",
     "generate:demo-fixtures": "tsx scripts/generate-demo-qimen-fixtures.ts",
     "qimen:snapshot": "tsx scripts/print-qimen-snapshot.ts",
-    "generate:fallback-data": "tsx scripts/generate-fallback-data.ts",
+    "generate:fallback-data": "QIMEN_COLLECT=1 tsx scripts/generate-fallback-data.ts",
     "backtest:demo": "tsx scripts/backtest-demo.ts",
     "stocks:sync": "python3 scripts/sync-stock-search-data.py",
     "smoke:runtime": "tsx scripts/smoke-runtime.ts",
@@ -28,6 +29,7 @@
   "packageManager": "npm@11.6.2",
   "dependencies": {
     "@yhjs/dunjia": "1.0.1",
+    "lucide-react": "1.91.0",
     "lunar-typescript": "1.8.6",
     "next": "16.2.10",
     "react": "19.2.4",

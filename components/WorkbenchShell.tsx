@@ -1,5 +1,7 @@
 'use client';
 
+import {LayoutDashboard, ListFilter, ChartCandlestick, Layers3, ScanSearch, Settings2, Keyboard, Ellipsis} from 'lucide-react';
+import {ResearchBar,Seal} from './ResearchBar';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -11,42 +13,42 @@ const NAV_ITEMS = [
     href: '/',
     label: '市场仪表盘',
     shortLabel: '仪表盘',
-    icon: '📈',
+    icon: <LayoutDashboard size={19} strokeWidth={1.7}/>,
     matches: ['/', '/dashboard'],
   },
   {
     href: '/screen',
     label: '吉格筛选',
     shortLabel: '筛选',
-    icon: '🔍',
+    icon: <ListFilter size={19} strokeWidth={1.7}/>,
     matches: ['/screen'],
   },
   {
     href: '/strategy',
     label: '策略选股',
     shortLabel: '策略',
-    icon: '🎯',
+    icon: <ChartCandlestick size={19} strokeWidth={1.7}/>,
     matches: ['/strategy'],
   },
   {
     href: '/stock-pool',
     label: '股票池',
     shortLabel: '股票池',
-    icon: '📋',
+    icon: <Layers3 size={19} strokeWidth={1.7}/>,
     matches: ['/stock-pool'],
   },
   {
     href: '/diagnosis',
     label: '个股诊断',
     shortLabel: '诊断',
-    icon: '📊',
+    icon: <ScanSearch size={19} strokeWidth={1.7}/>,
     matches: ['/diagnosis'],
   },
   {
     href: '/settings',
     label: '系统设置',
     shortLabel: '设置',
-    icon: '⚙️',
+    icon: <Settings2 size={19} strokeWidth={1.7}/>,
     matches: ['/settings'],
   },
 ] as const;
@@ -276,12 +278,9 @@ export function WorkbenchShell({
         data-testid="workbench-sidebar"
         inert={isShortcutHelpOpen ? true : undefined}
       >
-        <div className="workbench-brand">
-          <p className="mystic-section-label">奇门量化分析系统</p>
-          <p className="workbench-brand-title">奇门量化工作台</p>
-          <p>聚焦吉格筛选与个股深度诊断的垂直分析界面。</p>
-        </div>
-
+        <Link href="/" className="workbench-brand" aria-label="观象首页">
+          <Seal/><div><b>观象</b><span>奇门量化工作台</span></div>
+        </Link>
         <nav
           aria-label="主导航"
           className="workbench-nav workbench-desktop-nav"
@@ -315,7 +314,7 @@ export function WorkbenchShell({
           onClick={(event) => openShortcutHelp(event.currentTarget)}
           type="button"
         >
-          快捷键帮助
+          <Keyboard size={17}/> 快捷键帮助
         </button>
 
         <div className="workbench-mobile-navigation">
@@ -332,7 +331,7 @@ export function WorkbenchShell({
               }`}
               href="/"
             >
-              <span aria-hidden="true" className="workbench-mobile-nav-icon">📈</span>
+              <span aria-hidden="true" className="workbench-mobile-nav-icon"><LayoutDashboard size={19}/></span>
               <span>总览</span>
             </Link>
             <button
@@ -349,7 +348,7 @@ export function WorkbenchShell({
               }
               type="button"
             >
-              <span aria-hidden="true" className="workbench-mobile-nav-icon">🎯</span>
+              <span aria-hidden="true" className="workbench-mobile-nav-icon"><ChartCandlestick size={19}/></span>
               <span>选股</span>
             </button>
             <Link
@@ -360,7 +359,7 @@ export function WorkbenchShell({
               }`}
               href="/stock-pool"
             >
-              <span aria-hidden="true" className="workbench-mobile-nav-icon">📋</span>
+              <span aria-hidden="true" className="workbench-mobile-nav-icon"><Layers3 size={19}/></span>
               <span>股票池</span>
             </Link>
             <Link
@@ -371,7 +370,7 @@ export function WorkbenchShell({
               }`}
               href="/diagnosis"
             >
-              <span aria-hidden="true" className="workbench-mobile-nav-icon">📊</span>
+              <span aria-hidden="true" className="workbench-mobile-nav-icon"><ScanSearch size={19}/></span>
               <span>诊断</span>
             </Link>
             <button
@@ -386,7 +385,7 @@ export function WorkbenchShell({
               }
               type="button"
             >
-              <span aria-hidden="true" className="workbench-mobile-nav-icon">•••</span>
+              <span aria-hidden="true" className="workbench-mobile-nav-icon"><Ellipsis size={19}/></span>
               <span>更多</span>
             </button>
           </nav>
@@ -406,7 +405,7 @@ export function WorkbenchShell({
                 onClick={() => setMobileMenu(null)}
                 role="menuitem"
               >
-                <span aria-hidden="true">🔍</span>
+                <span aria-hidden="true"><ListFilter size={19}/></span>
                 <span>
                   <strong>吉格筛选</strong>
                   <small>四层滤网与奇门吉格</small>
@@ -420,7 +419,7 @@ export function WorkbenchShell({
                 onClick={() => setMobileMenu(null)}
                 role="menuitem"
               >
-                <span aria-hidden="true">🎯</span>
+                <span aria-hidden="true"><ChartCandlestick size={19}/></span>
                 <span>
                   <strong>策略选股</strong>
                   <small>龙头、TDX 与涨停回溯</small>
@@ -444,7 +443,7 @@ export function WorkbenchShell({
                 onClick={() => setMobileMenu(null)}
                 role="menuitem"
               >
-                <span aria-hidden="true">⚙️</span>
+                <span aria-hidden="true"><Settings2 size={19}/></span>
                 <span>
                   <strong>系统设置</strong>
                   <small>筛选、风控与显示配置</small>
@@ -477,6 +476,7 @@ export function WorkbenchShell({
         <h1 className="workbench-page-title" id="workbench-page-title">
           {currentPageLabel}
         </h1>
+        <ResearchBar from={pathname} label={currentPageLabel}/>
         {children}
       </main>
 
