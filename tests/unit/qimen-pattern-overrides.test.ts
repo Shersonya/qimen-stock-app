@@ -8,10 +8,10 @@ import {
 
 describe('qimen pattern overrides', () => {
   const patternInput = analyzeStockForMarketScreen({
-    code: '600519',
-    name: '贵州茅台',
-    market: 'SH',
-    listingDate: '2001-08-27',
+    code: '000001',
+    name: '平安银行',
+    market: 'SZ',
+    listingDate: '1991-04-03',
   }).patternInput;
 
   it('applies per-pattern weight and level overrides', () => {

@@ -1,7 +1,6 @@
-import { TimeDunjia } from '@yhjs/dunjia';
 import { Solar } from 'lunar-typescript';
 
-import type { QimenPalace, QimenResult } from '@/lib/contracts/qimen';
+import type { PalaceFlag, QimenPalace, QimenResult } from '@/lib/contracts/qimen';
 import { AppError } from '@/lib/errors';
 
 const EMPTY_SLOT = '--';
@@ -9,10 +8,12 @@ const STEMS = ['甲', '乙', '丙', '丁', '戊', '己', '庚', '辛', '壬', '�
 const BRANCHES = ['子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥'] as const;
 const SANQI_LIUYI = ['戊', '己', '庚', '辛', '壬', '癸', '丁', '丙', '乙'] as const;
 const GRID_ORDER = [4, 9, 2, 3, 5, 7, 8, 1, 6] as const;
-const PALACE_CLOCKWISE: number[] = [2, 7, 6, 1, 8, 3, 4, 9];
-const PALACE_COUNTER_CLOCKWISE: number[] = [2, 9, 4, 3, 8, 1, 6, 7];
-const STAR_SEQUENCE = ['天心', '天蓬', '天任', '天冲', '天辅', '天英', '天芮', '天柱'] as const;
-const GATE_SEQUENCE = ['休门', '生门', '伤门', '杜门', '景门', '死门', '惊门', '开门'] as const;
+
+// 洛书外八宫顺时针环（南离上、北坎下视角：坎1→艮8→震3→巽4→离9→坤2→兑7→乾6）
+const RING_CLOCKWISE: readonly number[] = [1, 8, 3, 4, 9, 2, 7, 6];
+// 洛书外八宫逆时针环（坎1→乾6→兑7→坤2→离9→巽4→震3→艮8）
+const RING_COUNTER_CLOCKWISE: readonly number[] = [1, 6, 7, 2, 9, 4, 3, 8];
+
 const DEITIES = ['值符', '腾蛇', '太阴', '六合', '白虎', '玄武', '九地', '九天'] as const;
 
 const PALACE_NAMES: Record<number, string> = {
@@ -85,27 +86,86 @@ const LIUJIA_XUN: Record<string, string> = {
   甲寅: '癸',
 };
 
-const STAR_ORIGINAL_POSITIONS: Record<string, number> = {
-  天蓬: 1,
-  天芮: 2,
-  天冲: 3,
-  天辅: 4,
-  天禽: 5,
-  天心: 6,
-  天柱: 7,
-  天任: 8,
-  天英: 9,
+const HOME_STAR_BY_PALACE: Record<number, string> = {
+  1: '天蓬',
+  2: '天芮',
+  3: '天冲',
+  4: '天辅',
+  5: '天禽',
+  6: '天心',
+  7: '天柱',
+  8: '天任',
+  9: '天英',
 };
 
-const GATE_ORIGINAL_POSITIONS: Record<string, number> = {
-  休门: 1,
-  生门: 8,
-  伤门: 3,
-  杜门: 4,
-  景门: 9,
-  死门: 2,
-  惊门: 7,
-  开门: 6,
+const HOME_DOOR_BY_PALACE: Record<number, string> = {
+  1: '休门',
+  2: '死门',
+  3: '伤门',
+  4: '杜门',
+  6: '开门',
+  7: '惊门',
+  8: '生门',
+  9: '景门',
+};
+
+const DOOR_WUXING_MAP: Record<string, string> = {
+  休门: '水',
+  生门: '土',
+  伤门: '木',
+  杜门: '木',
+  景门: '火',
+  死门: '土',
+  惊门: '金',
+  开门: '金',
+};
+
+// 五行相克：key 克 value
+const WUXING_OVERCOME_MAP: Record<string, string> = {
+  木: '土',
+  土: '水',
+  水: '火',
+  火: '金',
+  金: '木',
+};
+
+// 六仪击刑：戊(甲子)落震3、己(甲戌)落坤2、庚(甲申)落艮8、辛(甲午)落离9、壬(甲辰)落巽4、癸(甲寅)落巽4
+const JIXING_PALACE_BY_STEM: Record<string, number> = {
+  戊: 3,
+  己: 2,
+  庚: 8,
+  辛: 9,
+  壬: 4,
+  癸: 4,
+};
+
+// 十干入墓（传统四维墓宫）：乙丙戊墓乾6(戌)、丁己庚墓艮8(丑)、辛壬墓巽4(辰)、癸墓坤2(未)
+const RUMU_PALACE_BY_STEM: Record<string, number> = {
+  乙: 6,
+  丙: 6,
+  戊: 6,
+  丁: 8,
+  己: 8,
+  庚: 8,
+  辛: 4,
+  壬: 4,
+  癸: 2,
+};
+
+// 三合驿马：申子辰→寅、寅午戌→申、巳酉丑→亥、亥卯未→巳
+const HORSE_BRANCH_BY_BRANCH: Record<string, string> = {
+  申: '寅',
+  子: '寅',
+  辰: '寅',
+  寅: '申',
+  午: '申',
+  戌: '申',
+  巳: '亥',
+  酉: '亥',
+  丑: '亥',
+  亥: '巳',
+  卯: '巳',
+  未: '巳',
 };
 
 const YANG_DUN_TERMS = new Set([
@@ -155,12 +215,6 @@ const YIN_DUN_TABLE: Record<string, readonly [number, number, number]> = {
 
 type YinYang = '阳' | '阴';
 
-type PalaceState = {
-  star: string;
-  door: string;
-  god: string;
-};
-
 type ChinaDateParts = {
   year: number;
   month: number;
@@ -170,38 +224,17 @@ type ChinaDateParts = {
   second: number;
 };
 
-class ShanghaiWallClockDate extends Date {
-  constructor(
-    timestamp: number,
-    private readonly chinaDate: ChinaDateParts,
-  ) {
-    super(timestamp);
-  }
-
-  override getFullYear() {
-    return this.chinaDate.year;
-  }
-
-  override getMonth() {
-    return this.chinaDate.month - 1;
-  }
-
-  override getDate() {
-    return this.chinaDate.day;
-  }
-
-  override getHours() {
-    return this.chinaDate.hour;
-  }
-
-  override getMinutes() {
-    return this.chinaDate.minute;
-  }
-
-  override getSeconds() {
-    return this.chinaDate.second;
-  }
-}
+type PalaceBoardState = {
+  star: string;
+  door: string;
+  god: string;
+  skyGan: string;
+  skyExtraGan: string | null;
+  groundGan: string;
+  groundExtraGan: string | null;
+  outGan: string | null;
+  outExtraGan: string | null;
+};
 
 function getChinaDateParts(datetime: Date): ChinaDateParts {
   const formatter = new Intl.DateTimeFormat('zh-CN', {
@@ -235,6 +268,19 @@ function getChinaDateParts(datetime: Date): ChinaDateParts {
   };
 }
 
+function buildSolar(datetime: Date) {
+  const chinaDate = getChinaDateParts(datetime);
+
+  return Solar.fromYmdHms(
+    chinaDate.year,
+    chinaDate.month,
+    chinaDate.day,
+    chinaDate.hour,
+    chinaDate.minute,
+    chinaDate.second,
+  );
+}
+
 function getStemAndBranch(ganzhi: string): { stem: string; branch: string } {
   const [stem = '', branch = ''] = Array.from(ganzhi);
   return { stem, branch };
@@ -246,7 +292,7 @@ function hasAnyBranch(branches: string[], targetValue: string) {
 
 function getXunShou(ganzhi: string): string {
   const jiaZi = Array.from({ length: 60 }, (_, index) => {
-    return STEMS[index % STEMS.length] + BRANCHES[index % BRANCHES.length];
+    return STEMS[index % STEMS.length]! + BRANCHES[index % BRANCHES.length]!;
   });
   const index = jiaZi.indexOf(ganzhi);
 
@@ -269,21 +315,8 @@ function getYuanIndex(branch: string): 0 | 1 | 2 {
   return 2;
 }
 
-function resolveChartMeta(datetime: Date): {
-  solarTerm: string;
-  hourGanzhi: string;
-  yinYang: YinYang;
-  ju: number;
-} {
-  const chinaDate = getChinaDateParts(datetime);
-  const solar = Solar.fromYmdHms(
-    chinaDate.year,
-    chinaDate.month,
-    chinaDate.day,
-    chinaDate.hour,
-    chinaDate.minute,
-    chinaDate.second,
-  );
+function resolveChartMeta(datetime: Date) {
+  const solar = buildSolar(datetime);
   const lunar = solar.getLunar();
   const prevJieQi = lunar.getPrevJieQi();
 
@@ -292,19 +325,20 @@ function resolveChartMeta(datetime: Date): {
   }
 
   const solarTerm = prevJieQi.getName();
+  const yearGanzhi = lunar.getYearInGanZhiExact();
+  const monthGanzhi = lunar.getMonthInGanZhiExact();
+  // lunar.getDayInGanZhiExact() 已在 23:00（晚子时）自动切日，不得再手动 +1。
   const dayGanzhi = lunar.getDayInGanZhiExact();
   const hourGanzhi = lunar.getTimeInGanZhi();
+  const rikong = lunar.getDayXunKongExact();
+  const shikong = lunar.getTimeXunKong();
+
   const { stem, branch } = getStemAndBranch(dayGanzhi);
-  let stemIndex = STEMS.indexOf(stem as (typeof STEMS)[number]);
-  let branchIndex = BRANCHES.indexOf(branch as (typeof BRANCHES)[number]);
+  const stemIndex = STEMS.indexOf(stem as (typeof STEMS)[number]);
+  const branchIndex = BRANCHES.indexOf(branch as (typeof BRANCHES)[number]);
 
   if (stemIndex < 0 || branchIndex < 0) {
     throw new AppError('API_ERROR', 500, '无法解析排盘所需日柱。');
-  }
-
-  if (chinaDate.hour >= 23) {
-    stemIndex = (stemIndex + 1) % STEMS.length;
-    branchIndex = (branchIndex + 1) % BRANCHES.length;
   }
 
   const fuTouOffset = stemIndex % 5;
@@ -323,23 +357,27 @@ function resolveChartMeta(datetime: Date): {
 
   return {
     solarTerm,
+    yearGanzhi,
+    monthGanzhi,
+    dayGanzhi,
     hourGanzhi,
+    rikong,
+    shikong,
     yinYang,
     ju: juTable[yuanIndex],
   };
+}
+
+function stepPalace1To9(startPalace: number, stepCount: number, yinYang: YinYang): number {
+  const offset = yinYang === '阳' ? stepCount : -stepCount;
+  return (((startPalace - 1 + offset) % 9) + 9) % 9 + 1;
 }
 
 function buildEarthPlate(ju: number, yinYang: YinYang): Map<number, string> {
   const earthPlate = new Map<number, string>();
 
   SANQI_LIUYI.forEach((stem, index) => {
-    let palace = yinYang === '阳' ? ((ju - 1 + index) % 9) + 1 : ju - index;
-
-    while (palace < 1) {
-      palace += 9;
-    }
-
-    earthPlate.set(palace, stem);
+    earthPlate.set(stepPalace1To9(ju, index, yinYang), stem);
   });
 
   return earthPlate;
@@ -352,48 +390,54 @@ function findStemPalace(earthPlate: Map<number, string>, stem: string): number {
     }
   }
 
-  return 5;
+  throw new AppError('API_ERROR', 500, `地盘中未找到天干：${stem}`);
 }
 
 function getValueStarOrigin(hourGanzhi: string, earthPlate: Map<number, string>) {
   const xunShou = getXunShou(hourGanzhi);
-  const valueStem = LIUJIA_XUN[xunShou] ?? '戊';
-  const originPalace = findStemPalace(earthPlate, valueStem);
-  const valueStar =
-    Object.entries(STAR_ORIGINAL_POSITIONS).find(
-      ([, palace]) => palace === originPalace,
-    )?.[0] ?? '天禽';
+  const xunHeadGan = LIUJIA_XUN[xunShou];
+
+  if (!xunHeadGan) {
+    throw new AppError('API_ERROR', 500, `无法映射旬首六仪：${xunShou}`);
+  }
+
+  const originPalace = findStemPalace(earthPlate, xunHeadGan);
+  const originEffectivePalace = originPalace === 5 ? 2 : originPalace;
+  const valueStar = HOME_STAR_BY_PALACE[originPalace] ?? '天禽';
 
   return {
     xunShou,
+    xunHeadGan,
     valueStar,
     originPalace,
+    originEffectivePalace,
   };
 }
 
 function getValueStarPalace(
   hourGanzhi: string,
-  xunShou: string,
+  xunHeadGan: string,
   earthPlate: Map<number, string>,
-): number {
+): { actualHourStem: string; rawHourPalace: number; valueStarPalace: number } {
   const { stem } = getStemAndBranch(hourGanzhi);
-  const actualStem = stem === '甲' ? LIUJIA_XUN[xunShou] ?? '戊' : stem;
-  const rawPalace = findStemPalace(earthPlate, actualStem);
+  const actualHourStem = stem === '甲' ? xunHeadGan : stem;
+  const rawHourPalace = findStemPalace(earthPlate, actualHourStem);
 
-  return rawPalace === 5 ? 2 : rawPalace;
+  return {
+    actualHourStem,
+    rawHourPalace,
+    valueStarPalace: rawHourPalace === 5 ? 2 : rawHourPalace,
+  };
 }
 
 function getValueDoor(
   hourGanzhi: string,
+  xunShou: string,
   originPalace: number,
+  originEffectivePalace: number,
   yinYang: YinYang,
-): { valueDoor: string; doorPalace: number } {
-  const actualOriginPalace = originPalace === 5 ? 2 : originPalace;
-  const valueDoor =
-    Object.entries(GATE_ORIGINAL_POSITIONS).find(
-      ([, palace]) => palace === actualOriginPalace,
-    )?.[0] ?? '休门';
-  const xunShou = getXunShou(hourGanzhi);
+): { valueDoor: string; rawDoorPalace: number; valueDoorPalace: number } {
+  const valueDoor = HOME_DOOR_BY_PALACE[originEffectivePalace] ?? '死门';
   const { branch } = getStemAndBranch(hourGanzhi);
   const { branch: xunBranch } = getStemAndBranch(xunShou);
   const stepCount =
@@ -401,221 +445,251 @@ function getValueDoor(
       BRANCHES.indexOf(xunBranch as (typeof BRANCHES)[number]) +
       BRANCHES.length) %
     BRANCHES.length;
-  let doorPalace = originPalace;
-
-  for (let index = 0; index < stepCount; index += 1) {
-    doorPalace += yinYang === '阳' ? 1 : -1;
-
-    if (doorPalace > 9) {
-      doorPalace = 1;
-    }
-
-    if (doorPalace < 1) {
-      doorPalace = 9;
-    }
-
-    if (doorPalace === 5) {
-      doorPalace += yinYang === '阳' ? 1 : -1;
-
-      if (doorPalace > 9) {
-        doorPalace = 1;
-      }
-
-      if (doorPalace < 1) {
-        doorPalace = 9;
-      }
-    }
-  }
+  // 标准飞宫寻值使：中五宫须计为一步，仅当最终停落中五宫时寄坤二宫。
+  const rawDoorPalace = stepPalace1To9(originPalace, stepCount, yinYang);
 
   return {
     valueDoor,
-    doorPalace,
+    rawDoorPalace,
+    valueDoorPalace: rawDoorPalace === 5 ? 2 : rawDoorPalace,
   };
 }
 
-function arrangeStars(
-  valueStar: string,
-  valueStarPalace: number,
+function buildHiddenStems(
+  actualHourStem: string,
+  valueDoorPalace: number,
+  earthPlate: Map<number, string>,
   yinYang: YinYang,
-): Map<number, string> {
-  const stars = new Map<number, string>();
-  const effectiveStar = valueStar === '天禽' ? '天芮' : valueStar;
-  const sequenceIndex = STAR_SEQUENCE.indexOf(
-    effectiveStar as (typeof STAR_SEQUENCE)[number],
+): { outGan: Map<number, string>; centerOutGan: string } {
+  const startStemIndex = SANQI_LIUYI.indexOf(
+    actualHourStem as (typeof SANQI_LIUYI)[number],
   );
-  const sequence = yinYang === '阳' ? PALACE_CLOCKWISE : PALACE_COUNTER_CLOCKWISE;
-  const palaceIndex = sequence.indexOf(valueStarPalace === 5 ? 2 : valueStarPalace);
 
-  for (let index = 0; index < sequence.length; index += 1) {
-    const palace = sequence[(palaceIndex + index) % sequence.length]!;
-    const star = STAR_SEQUENCE[(sequenceIndex + index) % STAR_SEQUENCE.length]!;
-    stars.set(palace, star);
+  if (startStemIndex < 0) {
+    throw new AppError('API_ERROR', 500, `无法排布暗干：${actualHourStem}`);
   }
 
-  stars.set(5, '天禽');
+  const doorEarthStem = earthPlate.get(valueDoorPalace);
+  const collidesWithEarth = doorEarthStem === actualHourStem;
+  const startPalace = collidesWithEarth ? 5 : valueDoorPalace;
+  const outGan = new Map<number, string>();
 
-  return stars;
-}
-
-function arrangeDoors(valueDoor: string, valueDoorPalace: number, yinYang: YinYang): Map<number, string> {
-  const doors = new Map<number, string>();
-  const sequenceIndex = GATE_SEQUENCE.indexOf(
-    valueDoor as (typeof GATE_SEQUENCE)[number],
-  );
-  const sequence = yinYang === '阳' ? PALACE_CLOCKWISE : PALACE_COUNTER_CLOCKWISE;
-  const palaceIndex = sequence.indexOf(valueDoorPalace === 5 ? 2 : valueDoorPalace);
-
-  for (let index = 0; index < sequence.length; index += 1) {
-    const palace = sequence[(palaceIndex + index) % sequence.length]!;
-    const door = GATE_SEQUENCE[(sequenceIndex + index) % GATE_SEQUENCE.length]!;
-    doors.set(palace, door);
+  for (let index = 0; index < SANQI_LIUYI.length; index += 1) {
+    const palace = stepPalace1To9(startPalace, index, yinYang);
+    const stem = SANQI_LIUYI[(startStemIndex + index) % SANQI_LIUYI.length]!;
+    outGan.set(palace, stem);
   }
 
-  return doors;
+  return {
+    outGan,
+    centerOutGan: outGan.get(5)!,
+  };
 }
 
-function arrangeGods(valueStarPalace: number, yinYang: YinYang): Map<number, string> {
-  const gods = new Map<number, string>();
-  const sequence = yinYang === '阳' ? PALACE_CLOCKWISE : PALACE_COUNTER_CLOCKWISE;
-  const palaceIndex = sequence.indexOf(valueStarPalace === 5 ? 2 : valueStarPalace);
+function buildPalaceBoard(
+  earthPlate: Map<number, string>,
+  originEffectivePalace: number,
+  valueStarPalace: number,
+  valueDoorPalace: number,
+  actualHourStem: string,
+  yinYang: YinYang,
+): Map<number, PalaceBoardState> {
+  const centerEarthGan = earthPlate.get(5)!;
+  const board = new Map<number, PalaceBoardState>();
 
-  DEITIES.forEach((god, index) => {
-    gods.set(sequence[(palaceIndex + index) % sequence.length]!, god);
-  });
-
-  return gods;
-}
-
-function buildPalaces(
-  stars: Map<number, string>,
-  doors: Map<number, string>,
-  gods: Map<number, string>,
-): Map<number, PalaceState> {
-  const palaces = new Map<number, PalaceState>();
-
-  for (let palace = 1; palace <= 9; palace += 1) {
-    palaces.set(palace, {
-      star: palace === 5 ? '天禽' : EMPTY_SLOT,
+  for (let position = 1; position <= 9; position += 1) {
+    board.set(position, {
+      star: position === 5 ? '天禽' : EMPTY_SLOT,
       door: EMPTY_SLOT,
       god: EMPTY_SLOT,
+      skyGan: '',
+      skyExtraGan: null,
+      groundGan: position === 5 ? '' : earthPlate.get(position) ?? '',
+      groundExtraGan: position === 2 ? centerEarthGan : null,
+      outGan: null,
+      outExtraGan: null,
     });
   }
 
-  for (const [palace, star] of stars.entries()) {
-    palaces.get(palace)!.star = star;
+  // 1. 天盘（九星 + 天盘干 + 天禽寄干）：无论阳遁阴遁，一律顺时针旋转。
+  const starOriginIdx = RING_CLOCKWISE.indexOf(originEffectivePalace);
+  const starTargetIdx = RING_CLOCKWISE.indexOf(valueStarPalace);
+
+  for (let offset = 0; offset < RING_CLOCKWISE.length; offset += 1) {
+    const srcPalace = RING_CLOCKWISE[(starOriginIdx + offset) % RING_CLOCKWISE.length]!;
+    const dstPalace = RING_CLOCKWISE[(starTargetIdx + offset) % RING_CLOCKWISE.length]!;
+    const cell = board.get(dstPalace)!;
+
+    cell.star = HOME_STAR_BY_PALACE[srcPalace]!;
+    cell.skyGan = earthPlate.get(srcPalace)!;
+    cell.skyExtraGan = srcPalace === 2 ? centerEarthGan : null;
   }
 
-  for (const [palace, door] of doors.entries()) {
-    palaces.get(palace)!.door = door;
+  // 2. 人盘（八门）：无论阳遁阴遁，一律顺时针旋转。
+  const doorOriginIdx = RING_CLOCKWISE.indexOf(originEffectivePalace);
+  const doorTargetIdx = RING_CLOCKWISE.indexOf(valueDoorPalace);
+
+  for (let offset = 0; offset < RING_CLOCKWISE.length; offset += 1) {
+    const srcPalace = RING_CLOCKWISE[(doorOriginIdx + offset) % RING_CLOCKWISE.length]!;
+    const dstPalace = RING_CLOCKWISE[(doorTargetIdx + offset) % RING_CLOCKWISE.length]!;
+    board.get(dstPalace)!.door = HOME_DOOR_BY_PALACE[srcPalace]!;
   }
 
-  for (const [palace, god] of gods.entries()) {
-    palaces.get(palace)!.god = god;
+  // 3. 神盘（八神）：小值符追大值符，阳遁顺时针、阴遁逆时针。
+  const godRing = yinYang === '阳' ? RING_CLOCKWISE : RING_COUNTER_CLOCKWISE;
+  const godStartIdx = godRing.indexOf(valueStarPalace);
+
+  DEITIES.forEach((god, offset) => {
+    const dstPalace = godRing[(godStartIdx + offset) % godRing.length]!;
+    board.get(dstPalace)!.god = god;
+  });
+
+  // 4. 暗干：时干入值使门宫阳顺阴逆飞布，逢伏吟/同干入中五宫飞布，中五寄坤二。
+  const { outGan, centerOutGan } = buildHiddenStems(
+    actualHourStem,
+    valueDoorPalace,
+    earthPlate,
+    yinYang,
+  );
+
+  for (const position of RING_CLOCKWISE) {
+    const cell = board.get(position)!;
+    cell.outGan = outGan.get(position) ?? null;
+    cell.outExtraGan = position === 2 ? centerOutGan : null;
   }
 
-  palaces.get(5)!.door = EMPTY_SLOT;
-  palaces.get(5)!.god = EMPTY_SLOT;
-
-  return palaces;
+  return board;
 }
 
-function mapPalaces(palaces: Map<number, PalaceState>): QimenPalace[] {
-  return GRID_ORDER.map((position, index) => {
-    const palace = palaces.get(position);
+function computePalaceFlags(
+  position: number,
+  skyGan: string,
+  skyExtraGan: string | null,
+  door: string,
+  emptyMarkers: string[],
+): PalaceFlag[] {
+  if (position === 5) {
+    return [];
+  }
 
-    if (!palace) {
-      throw new AppError('API_ERROR', 500, `奇门盘缺少宫位：${position}`);
-    }
+  const flags: PalaceFlag[] = [];
+  const stems = [skyGan, skyExtraGan].filter((item): item is string => Boolean(item));
 
-    return {
-      index,
-      position,
-      name: PALACE_NAMES[position],
-      star: palace.star,
-      door: palace.door,
-      god: palace.god,
-    };
-  });
+  if (emptyMarkers.length > 0) {
+    flags.push('空亡');
+  }
+
+  if (stems.some((stem) => JIXING_PALACE_BY_STEM[stem] === position)) {
+    flags.push('击刑');
+  }
+
+  if (stems.some((stem) => RUMU_PALACE_BY_STEM[stem] === position)) {
+    flags.push('入墓');
+  }
+
+  const doorElement = DOOR_WUXING_MAP[door];
+  const palaceElement = PALACE_WUXING_MAP[position];
+
+  if (doorElement && palaceElement && WUXING_OVERCOME_MAP[doorElement] === palaceElement) {
+    flags.push('门迫');
+  }
+
+  return flags;
 }
 
 function formatValueStar(valueStar: string): string {
   return valueStar === '天芮' ? '禽芮' : valueStar;
 }
 
-function buildSolar(datetime: Date) {
-  const chinaDate = getChinaDateParts(datetime);
-
-  return Solar.fromYmdHms(
-    chinaDate.year,
-    chinaDate.month,
-    chinaDate.day,
-    chinaDate.hour,
-    chinaDate.minute,
-    chinaDate.second,
-  );
-}
-
-function toShanghaiWallClockDate(datetime: Date) {
-  const chinaDate = getChinaDateParts(datetime);
-
-  // @yhjs/dunjia reads the process-local Date getters. A Date subclass keeps
-  // those getters pinned to Shanghai wall-clock parts without constructing a
-  // potentially impossible local time (for example a DST spring-forward gap).
-  return new ShanghaiWallClockDate(datetime.getTime(), chinaDate);
-}
-
 export function generateQimenChart(datetime: Date): QimenResult {
-  const solar = buildSolar(datetime);
-  const lunar = solar.getLunar();
-  const vendorBoard = TimeDunjia.create({
-    datetime: toShanghaiWallClockDate(datetime),
-  });
-  const { solarTerm, hourGanzhi, yinYang, ju } = resolveChartMeta(datetime);
-  const earthPlate = buildEarthPlate(ju, yinYang);
-  const { xunShou, valueStar, originPalace } = getValueStarOrigin(
+  const {
+    solarTerm,
+    yearGanzhi,
+    monthGanzhi,
+    dayGanzhi,
     hourGanzhi,
+    rikong,
+    shikong,
+    yinYang,
+    ju,
+  } = resolveChartMeta(datetime);
+  const earthPlate = buildEarthPlate(ju, yinYang);
+  const {
+    xunShou,
+    xunHeadGan,
+    valueStar,
+    originPalace,
+    originEffectivePalace,
+  } = getValueStarOrigin(hourGanzhi, earthPlate);
+  const { actualHourStem, valueStarPalace } = getValueStarPalace(
+    hourGanzhi,
+    xunHeadGan,
     earthPlate,
   );
-  const valueStarPalace = getValueStarPalace(hourGanzhi, xunShou, earthPlate);
-  const { valueDoor, doorPalace } = getValueDoor(hourGanzhi, originPalace, yinYang);
-  const stars = arrangeStars(valueStar, valueStarPalace, yinYang);
-  const doors = arrangeDoors(valueDoor, doorPalace, yinYang);
-  const gods = arrangeGods(valueStarPalace, yinYang);
-  const palaces = buildPalaces(stars, doors, gods);
-  const rikong = lunar.getDayXunKongExact();
-  const shikong = lunar.getTimeXunKong();
-  const dayGanzhi = lunar.getDayInGanZhiExact();
-  const hourStem = getStemAndBranch(hourGanzhi).stem;
-  const dayStem = getStemAndBranch(dayGanzhi).stem;
-  const isFuyin =
-    valueStarPalace === STAR_ORIGINAL_POSITIONS[valueStar] &&
-    doorPalace === GATE_ORIGINAL_POSITIONS[valueDoor];
-  const isFanyin =
-    OPPOSITE_PALACE_MAP[valueStarPalace] === STAR_ORIGINAL_POSITIONS[valueStar] &&
-    OPPOSITE_PALACE_MAP[doorPalace] === GATE_ORIGINAL_POSITIONS[valueDoor];
-  const isWubuyushi = WU_BU_YU_SHI_MAP[dayStem] === hourStem;
-  const vendorPalaceMap = new Map(
-    vendorBoard.palaces.map((palace) => [palace.position, palace]),
+  const { valueDoor, valueDoorPalace } = getValueDoor(
+    hourGanzhi,
+    xunShou,
+    originPalace,
+    originEffectivePalace,
+    yinYang,
   );
-  const mappedPalaces = mapPalaces(palaces).map((palace) => {
-    const vendorPalace = vendorPalaceMap.get(palace.position);
-    const branches = PALACE_BRANCH_MAP[palace.position] ?? [];
+  const board = buildPalaceBoard(
+    earthPlate,
+    originEffectivePalace,
+    valueStarPalace,
+    valueDoorPalace,
+    actualHourStem,
+    yinYang,
+  );
+
+  const { stem: hourStem, branch: hourBranch } = getStemAndBranch(hourGanzhi);
+  const { stem: dayStem } = getStemAndBranch(dayGanzhi);
+  const isFuyin =
+    valueStarPalace === originEffectivePalace &&
+    valueDoorPalace === originEffectivePalace;
+  const isFanyin =
+    OPPOSITE_PALACE_MAP[valueStarPalace] === originEffectivePalace &&
+    OPPOSITE_PALACE_MAP[valueDoorPalace] === originEffectivePalace;
+  const isWubuyushi = WU_BU_YU_SHI_MAP[dayStem] === hourStem;
+  const horseBranch = HORSE_BRANCH_BY_BRANCH[hourBranch];
+
+  const mappedPalaces: QimenPalace[] = GRID_ORDER.map((position, index) => {
+    const cell = board.get(position);
+
+    if (!cell) {
+      throw new AppError('API_ERROR', 500, `奇门盘缺少宫位：${position}`);
+    }
+
+    const branches = PALACE_BRANCH_MAP[position] ?? [];
     const emptyMarkers = [
       ...(hasAnyBranch(branches, rikong) ? ['日空'] : []),
       ...(hasAnyBranch(branches, shikong) ? ['时空'] : []),
     ];
+    const palaceFlags = computePalaceFlags(
+      position,
+      cell.skyGan,
+      cell.skyExtraGan,
+      cell.door,
+      emptyMarkers,
+    );
 
     return {
-      ...palace,
-      skyGan: vendorPalace?.skyGan ?? '',
-      skyExtraGan: vendorPalace?.skyExtraGan ?? null,
-      groundGan: vendorPalace?.groundGan ?? '',
-      groundExtraGan: vendorPalace?.groundExtraGan ?? null,
-      outGan: vendorPalace?.outGan ?? null,
-      outExtraGan: vendorPalace?.outExtraGan ?? null,
+      index,
+      position,
+      name: PALACE_NAMES[position]!,
+      star: cell.star,
+      door: cell.door,
+      god: cell.god,
+      skyGan: cell.skyGan,
+      skyExtraGan: cell.skyExtraGan,
+      groundGan: cell.groundGan,
+      groundExtraGan: cell.groundExtraGan,
+      outGan: cell.outGan,
+      outExtraGan: cell.outExtraGan,
       branches,
-      wuxing: PALACE_WUXING_MAP[palace.position] ?? '',
+      wuxing: PALACE_WUXING_MAP[position] ?? '',
       emptyMarkers,
+      palaceFlags,
     };
   });
 
@@ -629,18 +703,19 @@ export function generateQimenChart(datetime: Date): QimenResult {
       analysisTime: datetime.toISOString(),
       solarTerm,
       xunHead: xunShou,
-      xunHeadGan: vendorBoard.meta.xunHeadGan,
-      yearGanzhi: lunar.getYearInGanZhiExact(),
-      monthGanzhi: lunar.getMonthInGanZhiExact(),
+      xunHeadGan,
+      yearGanzhi,
+      monthGanzhi,
       dayGanzhi,
       hourGanzhi,
       rikong,
       shikong,
+      horseBranch,
       isFuyin,
       isFanyin,
       isWubuyushi,
       valueStarPalace,
-      valueDoorPalace: doorPalace,
+      valueDoorPalace,
     },
   };
 }

@@ -14,9 +14,75 @@
             "index": 0,
             "position": 4,
             "name": "巽",
-            "star": "天冲",
-            "door": "杜门",
+            "star": "天蓬",
+            "door": "开门",
             "god": "玄武",
+            "skyGan": "丁",
+            "skyExtraGan": null,
+            "groundGan": "辛",
+            "groundExtraGan": null,
+            "outGan": "己",
+            "outExtraGan": null,
+            "branches": [
+              "辰",
+              "巳"
+            ],
+            "wuxing": "木",
+            "emptyMarkers": [],
+            "palaceFlags": [
+              "门迫"
+            ]
+          },
+          {
+            "index": 1,
+            "position": 9,
+            "name": "离",
+            "star": "天任",
+            "door": "休门",
+            "god": "白虎",
+            "skyGan": "乙",
+            "skyExtraGan": null,
+            "groundGan": "丙",
+            "groundExtraGan": null,
+            "outGan": "癸",
+            "outExtraGan": null,
+            "branches": [
+              "午"
+            ],
+            "wuxing": "火",
+            "emptyMarkers": [],
+            "palaceFlags": [
+              "门迫"
+            ]
+          },
+          {
+            "index": 2,
+            "position": 2,
+            "name": "坤",
+            "star": "天冲",
+            "door": "生门",
+            "god": "六合",
+            "skyGan": "壬",
+            "skyExtraGan": null,
+            "groundGan": "癸",
+            "groundExtraGan": "庚",
+            "outGan": "辛",
+            "outExtraGan": "戊",
+            "branches": [
+              "未",
+              "申"
+            ],
+            "wuxing": "土",
+            "emptyMarkers": [],
+            "palaceFlags": []
+          },
+          {
+            "index": 3,
+            "position": 3,
+            "name": "震",
+            "star": "天心",
+            "door": "惊门",
+            "god": "九地",
             "skyGan": "己",
             "skyExtraGan": null,
             "groundGan": "壬",
@@ -24,69 +90,13 @@
             "outGan": "庚",
             "outExtraGan": null,
             "branches": [
-              "辰",
-              "巳"
-            ],
-            "wuxing": "木",
-            "emptyMarkers": []
-          },
-          {
-            "index": 1,
-            "position": 9,
-            "name": "离",
-            "star": "天任",
-            "door": "伤门",
-            "god": "白虎",
-            "skyGan": "庚",
-            "skyExtraGan": null,
-            "groundGan": "乙",
-            "groundExtraGan": null,
-            "outGan": "丙",
-            "outExtraGan": null,
-            "branches": [
-              "午"
-            ],
-            "wuxing": "火",
-            "emptyMarkers": []
-          },
-          {
-            "index": 2,
-            "position": 2,
-            "name": "坤",
-            "star": "天蓬",
-            "door": "生门",
-            "god": "六合",
-            "skyGan": "丙",
-            "skyExtraGan": null,
-            "groundGan": "丁",
-            "groundExtraGan": "辛",
-            "outGan": "戊",
-            "outExtraGan": null,
-            "branches": [
-              "未",
-              "申"
-            ],
-            "wuxing": "土",
-            "emptyMarkers": []
-          },
-          {
-            "index": 3,
-            "position": 3,
-            "name": "震",
-            "star": "天辅",
-            "door": "景门",
-            "god": "九地",
-            "skyGan": "丁",
-            "skyExtraGan": "辛",
-            "groundGan": "癸",
-            "groundExtraGan": null,
-            "outGan": "己",
-            "outExtraGan": null,
-            "branches": [
               "卯"
             ],
             "wuxing": "木",
-            "emptyMarkers": []
+            "emptyMarkers": [],
+            "palaceFlags": [
+              "门迫"
+            ]
           },
           {
             "index": 4,
@@ -103,40 +113,42 @@
             "outExtraGan": null,
             "branches": [],
             "wuxing": "土",
-            "emptyMarkers": []
+            "emptyMarkers": [],
+            "palaceFlags": []
           },
           {
             "index": 5,
             "position": 7,
             "name": "兑",
-            "star": "天心",
-            "door": "休门",
+            "star": "天辅",
+            "door": "伤门",
             "god": "太阴",
-            "skyGan": "戊",
+            "skyGan": "辛",
             "skyExtraGan": null,
-            "groundGan": "己",
+            "groundGan": "戊",
             "groundExtraGan": null,
-            "outGan": "癸",
+            "outGan": "丙",
             "outExtraGan": null,
             "branches": [
               "酉"
             ],
             "wuxing": "金",
-            "emptyMarkers": []
+            "emptyMarkers": [],
+            "palaceFlags": []
           },
           {
             "index": 6,
             "position": 8,
             "name": "艮",
-            "star": "天英",
+            "star": "天柱",
             "door": "死门",
             "god": "九天",
-            "skyGan": "乙",
+            "skyGan": "戊",
             "skyExtraGan": null,
-            "groundGan": "戊",
+            "groundGan": "乙",
             "groundExtraGan": null,
             "outGan": "丁",
-            "outExtraGan": "辛",
+            "outExtraGan": null,
             "branches": [
               "丑",
               "寅"
@@ -145,6 +157,9 @@
             "emptyMarkers": [
               "日空",
               "时空"
+            ],
+            "palaceFlags": [
+              "空亡"
             ]
           },
           {
@@ -152,13 +167,13 @@
             "position": 1,
             "name": "坎",
             "star": "天芮",
-            "door": "惊门",
+            "door": "景门",
             "god": "值符",
-            "skyGan": "壬",
-            "skyExtraGan": null,
-            "groundGan": "丙",
+            "skyGan": "癸",
+            "skyExtraGan": "庚",
+            "groundGan": "丁",
             "groundExtraGan": null,
-            "outGan": "乙",
+            "outGan": "壬",
             "outExtraGan": null,
             "branches": [
               "子"
@@ -167,40 +182,47 @@
             "emptyMarkers": [
               "日空",
               "时空"
+            ],
+            "palaceFlags": [
+              "空亡"
             ]
           },
           {
             "index": 8,
             "position": 6,
             "name": "乾",
-            "star": "天柱",
-            "door": "开门",
+            "star": "天英",
+            "door": "杜门",
             "god": "腾蛇",
-            "skyGan": "癸",
+            "skyGan": "丙",
             "skyExtraGan": null,
-            "groundGan": "庚",
+            "groundGan": "己",
             "groundExtraGan": null,
-            "outGan": "壬",
+            "outGan": "乙",
             "outExtraGan": null,
             "branches": [
               "戌",
               "亥"
             ],
             "wuxing": "金",
-            "emptyMarkers": []
+            "emptyMarkers": [],
+            "palaceFlags": [
+              "入墓"
+            ]
           }
         ],
         "meta": {
           "analysisTime": "1990-12-19T01:30:00.000Z",
           "solarTerm": "大雪",
           "xunHead": "甲寅",
-          "xunHeadGan": "戊",
+          "xunHeadGan": "癸",
           "yearGanzhi": "庚午",
           "monthGanzhi": "戊子",
           "dayGanzhi": "戊午",
           "hourGanzhi": "丁巳",
           "rikong": "子丑",
           "shikong": "子丑",
+          "horseBranch": "亥",
           "isFuyin": false,
           "isFanyin": false,
           "isWubuyushi": false,
@@ -223,72 +245,81 @@
             "position": 4,
             "name": "巽",
             "star": "天英",
-            "door": "生门",
+            "door": "开门",
             "god": "白虎",
-            "skyGan": "乙",
-            "skyExtraGan": "癸",
-            "groundGan": "丁",
-            "groundExtraGan": null,
-            "outGan": "戊",
-            "outExtraGan": null,
-            "branches": [
-              "辰",
-              "巳"
-            ],
-            "wuxing": "木",
-            "emptyMarkers": []
-          },
-          {
-            "index": 1,
-            "position": 9,
-            "name": "离",
-            "star": "天辅",
-            "door": "休门",
-            "god": "六合",
-            "skyGan": "辛",
+            "skyGan": "癸",
             "skyExtraGan": null,
             "groundGan": "己",
             "groundExtraGan": null,
             "outGan": "壬",
             "outExtraGan": null,
             "branches": [
+              "辰",
+              "巳"
+            ],
+            "wuxing": "木",
+            "emptyMarkers": [],
+            "palaceFlags": [
+              "击刑",
+              "门迫"
+            ]
+          },
+          {
+            "index": 1,
+            "position": 9,
+            "name": "离",
+            "star": "天芮",
+            "door": "休门",
+            "god": "六合",
+            "skyGan": "辛",
+            "skyExtraGan": "戊",
+            "groundGan": "癸",
+            "groundExtraGan": null,
+            "outGan": "乙",
+            "outExtraGan": null,
+            "branches": [
               "午"
             ],
             "wuxing": "火",
-            "emptyMarkers": []
+            "emptyMarkers": [],
+            "palaceFlags": [
+              "击刑",
+              "门迫"
+            ]
           },
           {
             "index": 2,
             "position": 2,
             "name": "坤",
-            "star": "天冲",
-            "door": "开门",
+            "star": "天柱",
+            "door": "生门",
             "god": "太阴",
-            "skyGan": "壬",
+            "skyGan": "丙",
             "skyExtraGan": null,
-            "groundGan": "乙",
-            "groundExtraGan": "癸",
-            "outGan": "庚",
-            "outExtraGan": "乙",
+            "groundGan": "辛",
+            "groundExtraGan": "戊",
+            "outGan": "丁",
+            "outExtraGan": "辛",
             "branches": [
               "未",
               "申"
             ],
             "wuxing": "土",
-            "emptyMarkers": []
+            "emptyMarkers": [],
+            "palaceFlags": []
           },
           {
             "index": 3,
             "position": 3,
             "name": "震",
-            "star": "天芮",
-            "door": "伤门",
+            "star": "天辅",
+            "door": "惊门",
             "god": "玄武",
             "skyGan": "己",
             "skyExtraGan": null,
-            "groundGan": "丙",
+            "groundGan": "庚",
             "groundExtraGan": null,
-            "outGan": "己",
+            "outGan": "癸",
             "outExtraGan": null,
             "branches": [
               "卯"
@@ -297,6 +328,10 @@
             "emptyMarkers": [
               "日空",
               "时空"
+            ],
+            "palaceFlags": [
+              "空亡",
+              "门迫"
             ]
           },
           {
@@ -314,39 +349,41 @@
             "outExtraGan": null,
             "branches": [],
             "wuxing": "土",
-            "emptyMarkers": []
+            "emptyMarkers": [],
+            "palaceFlags": []
           },
           {
             "index": 5,
             "position": 7,
             "name": "兑",
-            "star": "天任",
-            "door": "惊门",
+            "star": "天心",
+            "door": "伤门",
             "god": "腾蛇",
-            "skyGan": "戊",
+            "skyGan": "乙",
             "skyExtraGan": null,
-            "groundGan": "辛",
+            "groundGan": "丙",
             "groundExtraGan": null,
-            "outGan": "丁",
+            "outGan": "己",
             "outExtraGan": null,
             "branches": [
               "酉"
             ],
             "wuxing": "金",
-            "emptyMarkers": []
+            "emptyMarkers": [],
+            "palaceFlags": []
           },
           {
             "index": 6,
             "position": 8,
             "name": "艮",
-            "star": "天柱",
-            "door": "杜门",
+            "star": "天冲",
+            "door": "死门",
             "god": "九地",
-            "skyGan": "丁",
+            "skyGan": "庚",
             "skyExtraGan": null,
-            "groundGan": "庚",
+            "groundGan": "丁",
             "groundExtraGan": null,
-            "outGan": "癸",
+            "outGan": "戊",
             "outExtraGan": null,
             "branches": [
               "丑",
@@ -356,46 +393,53 @@
             "emptyMarkers": [
               "日空",
               "时空"
+            ],
+            "palaceFlags": [
+              "空亡",
+              "击刑",
+              "入墓"
             ]
           },
           {
             "index": 7,
             "position": 1,
             "name": "坎",
-            "star": "天心",
+            "star": "天任",
             "door": "景门",
             "god": "九天",
-            "skyGan": "丙",
-            "skyExtraGan": null,
-            "groundGan": "戊",
-            "groundExtraGan": null,
-            "outGan": "辛",
-            "outExtraGan": null,
-            "branches": [
-              "子"
-            ],
-            "wuxing": "水",
-            "emptyMarkers": []
-          },
-          {
-            "index": 8,
-            "position": 6,
-            "name": "乾",
-            "star": "天蓬",
-            "door": "死门",
-            "god": "值符",
-            "skyGan": "庚",
+            "skyGan": "丁",
             "skyExtraGan": null,
             "groundGan": "壬",
             "groundExtraGan": null,
             "outGan": "丙",
             "outExtraGan": null,
             "branches": [
+              "子"
+            ],
+            "wuxing": "水",
+            "emptyMarkers": [],
+            "palaceFlags": []
+          },
+          {
+            "index": 8,
+            "position": 6,
+            "name": "乾",
+            "star": "天蓬",
+            "door": "杜门",
+            "god": "值符",
+            "skyGan": "壬",
+            "skyExtraGan": null,
+            "groundGan": "乙",
+            "groundExtraGan": null,
+            "outGan": "庚",
+            "outExtraGan": null,
+            "branches": [
               "戌",
               "亥"
             ],
             "wuxing": "金",
-            "emptyMarkers": []
+            "emptyMarkers": [],
+            "palaceFlags": []
           }
         ],
         "meta": {
@@ -409,6 +453,7 @@
           "hourGanzhi": "乙巳",
           "rikong": "寅卯",
           "shikong": "寅卯",
+          "horseBranch": "亥",
           "isFuyin": false,
           "isFanyin": false,
           "isWubuyushi": false,
@@ -431,33 +476,36 @@
             "position": 4,
             "name": "巽",
             "star": "天任",
-            "door": "休门",
+            "door": "杜门",
             "god": "六合",
             "skyGan": "辛",
             "skyExtraGan": null,
             "groundGan": "乙",
             "groundExtraGan": null,
-            "outGan": "丁",
-            "outExtraGan": "戊",
+            "outGan": "庚",
+            "outExtraGan": null,
             "branches": [
               "辰",
               "巳"
             ],
             "wuxing": "木",
-            "emptyMarkers": []
+            "emptyMarkers": [],
+            "palaceFlags": [
+              "入墓"
+            ]
           },
           {
             "index": 1,
             "position": 9,
             "name": "离",
             "star": "天冲",
-            "door": "生门",
+            "door": "景门",
             "god": "白虎",
             "skyGan": "丙",
             "skyExtraGan": null,
             "groundGan": "壬",
             "groundExtraGan": null,
-            "outGan": "庚",
+            "outGan": "丙",
             "outExtraGan": null,
             "branches": [
               "午"
@@ -465,6 +513,9 @@
             "wuxing": "火",
             "emptyMarkers": [
               "时空"
+            ],
+            "palaceFlags": [
+              "空亡"
             ]
           },
           {
@@ -472,14 +523,14 @@
             "position": 2,
             "name": "坤",
             "star": "天辅",
-            "door": "伤门",
+            "door": "死门",
             "god": "玄武",
             "skyGan": "乙",
             "skyExtraGan": null,
             "groundGan": "丁",
             "groundExtraGan": "戊",
-            "outGan": "己",
-            "outExtraGan": null,
+            "outGan": "戊",
+            "outExtraGan": "辛",
             "branches": [
               "未",
               "申"
@@ -488,6 +539,9 @@
             "emptyMarkers": [
               "日空",
               "时空"
+            ],
+            "palaceFlags": [
+              "空亡"
             ]
           },
           {
@@ -495,19 +549,20 @@
             "position": 3,
             "name": "震",
             "star": "天蓬",
-            "door": "开门",
+            "door": "伤门",
             "god": "太阴",
             "skyGan": "癸",
             "skyExtraGan": null,
             "groundGan": "丙",
             "groundExtraGan": null,
-            "outGan": "壬",
+            "outGan": "己",
             "outExtraGan": null,
             "branches": [
               "卯"
             ],
             "wuxing": "木",
-            "emptyMarkers": []
+            "emptyMarkers": [],
+            "palaceFlags": []
           },
           {
             "index": 4,
@@ -524,14 +579,15 @@
             "outExtraGan": null,
             "branches": [],
             "wuxing": "土",
-            "emptyMarkers": []
+            "emptyMarkers": [],
+            "palaceFlags": []
           },
           {
             "index": 5,
             "position": 7,
             "name": "兑",
             "star": "天英",
-            "door": "杜门",
+            "door": "惊门",
             "god": "九地",
             "skyGan": "壬",
             "skyExtraGan": null,
@@ -545,6 +601,9 @@
             "wuxing": "金",
             "emptyMarkers": [
               "日空"
+            ],
+            "palaceFlags": [
+              "空亡"
             ]
           },
           {
@@ -552,59 +611,66 @@
             "position": 8,
             "name": "艮",
             "star": "天心",
-            "door": "惊门",
+            "door": "生门",
             "god": "腾蛇",
             "skyGan": "己",
             "skyExtraGan": null,
             "groundGan": "辛",
             "groundExtraGan": null,
-            "outGan": "乙",
+            "outGan": "丁",
             "outExtraGan": null,
             "branches": [
               "丑",
               "寅"
             ],
             "wuxing": "土",
-            "emptyMarkers": []
+            "emptyMarkers": [],
+            "palaceFlags": [
+              "入墓"
+            ]
           },
           {
             "index": 7,
             "position": 1,
             "name": "坎",
             "star": "天柱",
-            "door": "死门",
+            "door": "休门",
             "god": "值符",
             "skyGan": "庚",
             "skyExtraGan": null,
             "groundGan": "癸",
             "groundExtraGan": null,
-            "outGan": "丙",
+            "outGan": "乙",
             "outExtraGan": null,
             "branches": [
               "子"
             ],
             "wuxing": "水",
-            "emptyMarkers": []
+            "emptyMarkers": [],
+            "palaceFlags": []
           },
           {
             "index": 8,
             "position": 6,
             "name": "乾",
             "star": "天芮",
-            "door": "景门",
+            "door": "开门",
             "god": "九天",
             "skyGan": "丁",
             "skyExtraGan": "戊",
             "groundGan": "己",
             "groundExtraGan": null,
-            "outGan": "辛",
+            "outGan": "壬",
             "outExtraGan": null,
             "branches": [
               "戌",
               "亥"
             ],
             "wuxing": "金",
-            "emptyMarkers": []
+            "emptyMarkers": [],
+            "palaceFlags": [
+              "入墓"
+            ]
           }
         ],
         "meta": {
@@ -618,11 +684,12 @@
           "hourGanzhi": "癸巳",
           "rikong": "申酉",
           "shikong": "午未",
+          "horseBranch": "亥",
           "isFuyin": false,
           "isFanyin": false,
           "isWubuyushi": false,
           "valueStarPalace": 1,
-          "valueDoorPalace": 8
+          "valueDoorPalace": 7
         }
       }
     }

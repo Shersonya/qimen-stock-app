@@ -47,6 +47,7 @@ export type QimenPalace = {
   branches?: string[];
   wuxing?: string;
   emptyMarkers?: string[];
+  palaceFlags?: PalaceFlag[];
 };
 
 export type QimenChartMeta = {
@@ -60,6 +61,7 @@ export type QimenChartMeta = {
   hourGanzhi: string;
   rikong: string;
   shikong: string;
+  horseBranch?: string;
   isFuyin: boolean;
   isFanyin: boolean;
   isWubuyushi: boolean;

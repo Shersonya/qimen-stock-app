@@ -63,11 +63,11 @@ describe('ReferenceBoardPanel mobile experience', () => {
 
     expect(screen.getByRole('heading', { name: '巽宫 · 洛书 4' })).toBeInTheDocument();
     expect(
-      screen.getByText('巽宫以 天冲 为主星，门象为 杜门，神煞为 玄武。'),
+      screen.getByText('巽宫以 天蓬 为主星，门象为 开门，神煞为 玄武。'),
     ).toBeInTheDocument();
 
     const shDetailCard = screen.getByTestId('reference-mobile-detail-card');
-    expect(shDetailCard).toHaveTextContent('八门 杜门');
+    expect(shDetailCard).toHaveTextContent('八门 开门');
     expect(shDetailCard).toHaveTextContent('八神 玄武');
 
     await user.click(screen.getByRole('tab', { name: '深市' }));
@@ -83,7 +83,7 @@ describe('ReferenceBoardPanel mobile experience', () => {
 
     expect(screen.getByRole('heading', { name: '巽宫 · 洛书 4' })).toBeInTheDocument();
     expect(
-      screen.getByText('巽宫以 天英 为主星，门象为 生门，神煞为 白虎。'),
+      screen.getByText('巽宫以 天英 为主星，门象为 开门，神煞为 白虎。'),
     ).toBeInTheDocument();
 
     const szDetailCard = screen.getByTestId('reference-mobile-detail-card');

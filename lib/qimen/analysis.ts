@@ -148,7 +148,12 @@ function buildPatternInput(
         五行: palace.wuxing ?? PALACE_WUXING_MAP[palace.position] ?? '',
         八卦: palace.name,
         状态: {
-          空亡: (palace.emptyMarkers?.length ?? 0) > 0,
+          空亡:
+            (palace.emptyMarkers?.length ?? 0) > 0 ||
+            (palace.palaceFlags?.includes('空亡') ?? false),
+          击刑: palace.palaceFlags?.includes('击刑') ?? false,
+          入墓: palace.palaceFlags?.includes('入墓') ?? false,
+          门迫: palace.palaceFlags?.includes('门迫') ?? false,
         },
       })),
       值使门: qimen.valueDoor,

@@ -35,10 +35,10 @@ describe('qimen pattern risk and bullish configuration', () => {
   });
 
   it.each([
-    [['开门'], true],
+    [['死门'], true],
     [['腾蛇'], true],
-    [['天辅'], true],
-    [['天辅星'], true],
+    [['天任'], true],
+    [['天任星'], true],
     [['生门', '值符'], false],
     [[], false],
   ] as const)(
@@ -56,7 +56,7 @@ describe('qimen pattern risk and bullish configuration', () => {
       const detailAnalysis = buildQimenPatternAnalysis(qimen, evaluation);
 
       expect(snapshot.hourWindow).toMatchObject({
-        door: '开门',
+        door: '死门',
         god: '腾蛇',
       });
       expect(marketSummary.bullishSignal).toBe(expected);
