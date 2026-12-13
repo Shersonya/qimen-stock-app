@@ -442,7 +442,7 @@ export async function scanTdxSignals(
       && (!normalized.requireMaUp||i.maUp) && (!normalized.requireFiveLinesBull||i.fiveLinesBull)
       && i.biasRate<=normalized.maxBiasRate && i.signalStrength>=normalized.minSignalStrength);
     const result=buildPagedResponse({items,scanDate:asOf,universeSource:'market_pool',universeSize:scan.processedHistoryCount},normalized.page,normalized.pageSize,true);
-    result.meta.notice=asOf+' 收盘信号 · 可计算日线 '+scan.processedHistoryCount+' / '+scan.universeSize+' 只，缺失及日线不足标的未纳入。';
+    result.meta.notice=asOf+' 收盘信号 · 可计算日线 '+scan.processedHistoryCount+' / '+scan.universeSize+' 只，缺失及日线不足标的未纳入。成交量统一为手，缺少成交额时按收盘价估算。不同来源的复权与成交额口径可能影响信号。';
     return result;
   }
   const scanDate = getShanghaiDateString();

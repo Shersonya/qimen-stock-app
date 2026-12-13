@@ -55,8 +55,8 @@ describe('parseSinaHistoryKlineRow', () => {
       close: 1445,
       high: 1462.5,
       low: 1439,
-      volume: 2613234,
-      amount: 377612313000,
+      volume: 26132.34,
+      amount: 3776123130,
     });
   });
 });
@@ -74,8 +74,8 @@ describe('parseSinaHistoryJsonp', () => {
         high: 1473,
         low: 1446,
         close: 1452.87,
-        volume: 3031859,
-        amount: 440489698533,
+        volume: 30318.59,
+        amount: 4404896985.33,
       },
     ]);
   });
@@ -360,8 +360,8 @@ describe('getStockDailyHistory', () => {
         high: 1473,
         low: 1446,
         close: 1452.87,
-        volume: 3031859,
-        amount: 440489698533,
+        volume: 30318.59,
+        amount: 4404896985.33,
       },
       {
         tradeDate: '2026-03-20',
@@ -369,8 +369,8 @@ describe('getStockDailyHistory', () => {
         high: 1462.5,
         low: 1439,
         close: 1445,
-        volume: 2613234,
-        amount: 377612313000,
+        volume: 26132.34,
+        amount: 3776123130,
       },
     ]);
   });
@@ -427,8 +427,8 @@ describe('getStockDailyHistory', () => {
         high: 1462.5,
         low: 1439,
         close: 1445,
-        volume: 2613234,
-        amount: 377612313000,
+        volume: 26132.34,
+        amount: 3776123130,
       },
     ]);
   });

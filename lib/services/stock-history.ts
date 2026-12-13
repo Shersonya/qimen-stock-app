@@ -195,8 +195,9 @@ export function parseSinaHistoryKlineRow(row: SinaHistoryRow): StockHistoryPoint
     close,
     high,
     low,
-    volume,
-    amount: Number((close * volume * 100).toFixed(2)),
+    // Sina reports shares. TDX and the other feeds use lots of 100 shares.
+    volume: volume / 100,
+    amount: Number((close * volume).toFixed(2)),
   };
 }
 
