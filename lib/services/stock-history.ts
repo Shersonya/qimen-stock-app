@@ -22,9 +22,9 @@ const SINA_HISTORY_ENDPOINT = 'https://quotes.sina.cn/cn/api/jsonp_v2.php';
 const HISTORY_FETCH_RETRY_COUNT = 3;
 const HISTORY_FETCH_RETRY_DELAY_MS = 250;
 const TENCENT_HISTORY_MAX_COUNT = 5000;
-const EASTMONEY_FAILURE_COOLDOWN_MS = 5 * 60 * 1000;
-const TENCENT_FAILURE_COOLDOWN_MS = 5 * 60 * 1000;
-const SINA_FAILURE_COOLDOWN_MS = 5 * 60 * 1000;
+const collecting = process.env.QIMEN_COLLECT === '1';
+const FAILURE_COOLDOWN_MS = collecting ? 30_000 : 300_000;
+class MissingBars extends Error {}
 const DEFAULT_SINA_DATA_LENGTH = 480;
 const MAX_SINA_DATA_LENGTH = 1000;
 
@@ -343,7 +343,7 @@ async function fetchEastMoneyHistory(url: string) {
       return items;
     } catch {
       if (attempt >= HISTORY_FETCH_RETRY_COUNT) {
-        eastMoneyDisabledUntil = Date.now() + EASTMONEY_FAILURE_COOLDOWN_MS;
+        eastMoneyDisabledUntil = Date.now() + FAILURE_COOLDOWN_MS;
         throw new AppError(ERROR_CODES.DATA_SOURCE_ERROR, 502);
       }
 
@@ -365,7 +365,8 @@ async function fetchTencentHistory(
 
   try {
     const secid = `${getTencentMarketPrefix(market)}${stockCode}`;
-    const url = `${TENCENT_HISTORY_ENDPOINT}?param=${secid},day,,,${TENCENT_HISTORY_MAX_COUNT},qfq`;
+    const count = collecting ? getSinaDataLength(options) : TENCENT_HISTORY_MAX_COUNT;
+    const url = `${TENCENT_HISTORY_ENDPOINT}?param=${secid},day,,,${count},qfq`;
     const response = await fetchWithTimeout(url, {
       cache: 'no-store',
       headers: {
@@ -391,14 +392,17 @@ async function fetchTencentHistory(
       .filter((item) => item.tradeDate >= beg && item.tradeDate <= end);
 
     if (items.length === 0) {
-      throw new AppError(ERROR_CODES.DATA_SOURCE_ERROR, 502);
+      throw new MissingBars();
     }
 
     tencentDisabledUntil = 0;
 
     return items;
-  } catch {
-    tencentDisabledUntil = Date.now() + TENCENT_FAILURE_COOLDOWN_MS;
+  } catch (error) {
+    // A missing stock or date range says nothing about other instruments.
+    if (!(error instanceof MissingBars)) {
+      tencentDisabledUntil = Date.now() + FAILURE_COOLDOWN_MS;
+    }
     throw new AppError(ERROR_CODES.DATA_SOURCE_ERROR, 502);
   }
 }
@@ -439,14 +443,17 @@ async function fetchSinaHistory(
     const items = filterHistoryByDateRange(parsed, options);
 
     if (items.length === 0) {
-      throw new Error('sina_history_empty_payload');
+      throw new MissingBars();
     }
 
     sinaDisabledUntil = 0;
 
     return items;
-  } catch {
-    sinaDisabledUntil = Date.now() + SINA_FAILURE_COOLDOWN_MS;
+  } catch (error) {
+    // A missing stock or date range says nothing about other instruments.
+    if (!(error instanceof MissingBars)) {
+      sinaDisabledUntil = Date.now() + FAILURE_COOLDOWN_MS;
+    }
     throw new AppError(ERROR_CODES.DATA_SOURCE_ERROR, 502);
   }
 }
@@ -456,6 +463,11 @@ export async function getStockDailyHistory(
   market: Market,
   options: HistoryOptions = {},
 ): Promise<StockHistoryPoint[]> {
+  // Batch workers can wait out a transient outage. Interactive requests still fail fast.
+  if (collecting) {
+    const wait = Math.min(eastMoneyDisabledUntil,tencentDisabledUntil,sinaDisabledUntil) - Date.now();
+    if(wait>0) await delay(wait + 100);
+  }
   const normalizedOptions = {
     beg: normalizeHistoryDateParam(options.beg, '20240101'),
     end: normalizeHistoryDateParam(options.end, '20500101'),
