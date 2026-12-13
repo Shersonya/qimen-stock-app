@@ -1,6 +1,6 @@
 import { decodeDaily } from '@/lib/services/snapshot';
 import { fromListings } from './listing-source';
-import { writeFileSync, renameSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { buildMarketStockPool } from '@/lib/services/market-screen';
 import { buildScanSnapshot } from '@/lib/services/tdx-scan';
@@ -56,11 +56,33 @@ async function collect() {
     asOf < shiftDateString(date, -12)
   )
     throw Error('指数日期不匹配或过旧');
+  console.log('四项指数已核对', asOf);
   const market = await buildMarketStockPool();
+  let universeDate = asOf;
   const useListings =
     market.source !== 'live_market_pool' || market.items.length < 4500;
   if (useListings) {
-    market.items = await fromListings(asOf);
+    try {
+      market.items = await fromListings(asOf);
+    } catch (error) {
+      console.warn(
+        '上市名录更新失败',
+        error instanceof Error ? error.message : 'unknown',
+      );
+      const previous = decodeDaily(
+        JSON.parse(
+          readFileSync(
+            process.env.PREVIOUS_MARKET ?? 'data/market-v2.json',
+            'utf8',
+          ),
+        ).body,
+      );
+      universeDate = previous.universeDate ?? previous.asOf;
+      if (universeDate < shiftDateString(asOf, -10) || universeDate > asOf)
+        throw error;
+      market.items = previous.market;
+      console.log('沿用已验证名录', universeDate);
+    }
     console.log('东方财富上市资料样本', market.items.length);
   }
   const stocks = market.items.map((i) => i.stock);
@@ -144,6 +166,7 @@ async function collect() {
   const packet = {
     schema: 2,
     history,
+    universeDate,
     origin: useListings ? 'listings' : 'market',
     asOf,
     generatedAt: new Date().toISOString(),

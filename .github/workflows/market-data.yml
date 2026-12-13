@@ -21,7 +21,15 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      - uses: actions/checkout@v4
+        with:
+          ref: market-data
+          path: output/previous
+          persist-credentials: false
       - run: npm run market:collect
+        env:
+          PREVIOUS_MARKET: output/previous/data/market-v2.json
+          NODE_OPTIONS: --dns-result-order=ipv4first
       - uses: actions/upload-artifact@v4
         with:
           name: close

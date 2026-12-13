@@ -10,6 +10,7 @@ export type DailySnapshot = {
   schema: 2;
   history?: Record<string, import('./stock-history').StockHistoryPoint[]>;
   origin: 'market' | 'listings';
+  universeDate?: string;
   asOf: string;
   generatedAt: string;
   market: MarketScreenAnalysisSnapshot[];
@@ -83,7 +84,9 @@ export function dailyNotice(data: DailySnapshot) {
   const source =
     data.origin === 'listings' ? '东方财富上市资料' : '东方财富市场列表';
   return (
-    source +
+    (data.universeDate && data.universeDate < data.asOf
+      ? '沿用 ' + data.universeDate + ' 名录'
+      : source) +
     ' · ' +
     data.market.length +
     ' 只 · ' +

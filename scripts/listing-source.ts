@@ -11,6 +11,13 @@ type Entry = {
   LATELY_PRICE: number | null;
 };
 async function load(page: number) {
+  try {
+    return await loadPage(page);
+  } catch {
+    return loadPage(page);
+  }
+}
+async function loadPage(page: number) {
   const params = new URLSearchParams({
     reportName: 'RPTA_APP_IPOAPPLY',
     columns:

@@ -5,7 +5,16 @@ export const STOCK_POOL_SNAPSHOT_STORAGE_KEY = 'qimen_pool_snapshots';
 export const ACTIVE_POOL_STORAGE_KEY = 'qimen_active_pool_id';
 export const STOCK_POOL_SNAPSHOT_RETENTION_DAYS = 30;
 
-const TIMESTAMP_PAD_LENGTH = 2;
+const shanghaiClock = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+});
 const INERT_STORAGE = {
   getItem: () => null,
   setItem: () => undefined,
@@ -53,20 +62,11 @@ function writeJson<T>(key: string, value: T) {
   }
 }
 
-function pad(value: number) {
-  return String(value).padStart(TIMESTAMP_PAD_LENGTH, '0');
-}
-
 function formatTimestamp(date: Date) {
-  return [
-    date.getFullYear(),
-    pad(date.getMonth() + 1),
-    pad(date.getDate()),
-    '_',
-    pad(date.getHours()),
-    pad(date.getMinutes()),
-    pad(date.getSeconds()),
-  ].join('');
+  const { year, month, day, hour, minute, second } = Object.fromEntries(
+    shanghaiClock.formatToParts(date).map(({ type, value }) => [type, value]),
+  );
+  return year + month + day + '_' + hour + minute + second;
 }
 
 export function createPoolId(date = new Date()) {
