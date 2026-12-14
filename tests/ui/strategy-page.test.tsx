@@ -5,13 +5,11 @@ import { StrategyPageClient } from '@/components/StrategyPageClient';
 import {
   requestDragonHeadCandidates,
   requestDragonHeadMonitor,
-  requestLimitUp,
   requestTdxScan,
 } from '@/lib/client-api';
 import {
   getDemoDragonHeadCandidatesResponse,
   getDemoDragonHeadMonitorResponse,
-  getDemoLimitUpResponse,
   getDemoTdxScanResponse,
 } from '@/lib/demo-fixtures';
 import { getActivePool } from '@/lib/services/stock-pool';
@@ -24,13 +22,12 @@ jest.mock('next/navigation', () => ({
 }));
 
 jest.mock('@/lib/client-api', () => ({
-  requestDragonHeadSnapshot: async (payload: Parameters<typeof requestDragonHeadMonitor>[0])=>({
+  requestDragonHeadSnapshot: async (payload: Parameters<typeof requestDragonHeadMonitor>[0]) => ({
     monitor: await mockedRequestDragonHeadMonitor(payload),
-    candidates: await mockedRequestDragonHeadCandidates(payload)
+    candidates: await mockedRequestDragonHeadCandidates(payload),
   }),
   requestDragonHeadCandidates: jest.fn(),
   requestDragonHeadMonitor: jest.fn(),
-  requestLimitUp: jest.fn(),
   requestTdxScan: jest.fn(),
 }));
 
@@ -44,7 +41,6 @@ jest.mock('@/lib/utils/date', () => {
 });
 
 const mockedRequestTdxScan = jest.mocked(requestTdxScan);
-const mockedRequestLimitUp = jest.mocked(requestLimitUp);
 const mockedRequestDragonHeadMonitor = jest.mocked(requestDragonHeadMonitor);
 const mockedRequestDragonHeadCandidates = jest.mocked(requestDragonHeadCandidates);
 
@@ -68,22 +64,25 @@ function createDeferredPromise<T>() {
   return { promise, resolve, reject };
 }
 
-function createTdxResponse(page: number) {
-  const response = getDemoTdxScanResponse();
+function createTdxResponse(
+  page: number,
+  options?: { requireRecentLimitUp30d?: boolean; pageSize?: number },
+) {
+  const response = getDemoTdxScanResponse(
+    options?.requireRecentLimitUp30d !== undefined
+      ? {
+          signalType: 'both',
+          requireRecentLimitUp30d: options.requireRecentLimitUp30d,
+          page: 1,
+          pageSize: 50,
+        }
+      : undefined,
+  );
 
   return {
     ...response,
     page,
-    items: page === 1 ? response.items : [...response.items].reverse(),
-  };
-}
-
-function createLimitUpResponse(page: number) {
-  const response = getDemoLimitUpResponse();
-
-  return {
-    ...response,
-    page,
+    pageSize: options?.pageSize ?? response.pageSize,
     items: page === 1 ? response.items : [...response.items].reverse(),
   };
 }
@@ -93,12 +92,15 @@ describe('StrategyPageClient', () => {
     window.localStorage.clear();
     mockPathname.mockReturnValue('/strategy');
     mockedRequestTdxScan.mockReset();
-    mockedRequestLimitUp.mockReset();
     mockedRequestDragonHeadMonitor.mockReset();
     mockedRequestDragonHeadCandidates.mockReset();
     setViewportWidth(1024);
-    mockedRequestTdxScan.mockImplementation(async (payload) => createTdxResponse(payload.page ?? 1));
-    mockedRequestLimitUp.mockImplementation(async (payload) => createLimitUpResponse(payload.page ?? 1));
+    mockedRequestTdxScan.mockImplementation(async (payload) =>
+      createTdxResponse(payload.page ?? 1, {
+        requireRecentLimitUp30d: payload.requireRecentLimitUp30d,
+        pageSize: payload.pageSize,
+      }),
+    );
     mockedRequestDragonHeadMonitor.mockImplementation(async (payload) =>
       getDemoDragonHeadMonitorResponse(payload.mode),
     );
@@ -107,10 +109,14 @@ describe('StrategyPageClient', () => {
     );
   });
 
-  it('switches between tabs and renders both panels', async () => {
+  it('switches between dragon-head and TDX tabs without rendering a limit-up tab', async () => {
     const user = userEvent.setup();
 
     renderInWorkbench(<StrategyPageClient demoMode />);
+
+    expect(screen.getAllByRole('tab')).toHaveLength(2);
+    expect(screen.queryByRole('tab', { name: /涨停板筛选/ })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('limit-up-panel')).not.toBeInTheDocument();
 
     expect(screen.getByRole('tab', { name: /龙头博弈/ })).toHaveAttribute(
       'aria-selected',
@@ -119,7 +125,6 @@ describe('StrategyPageClient', () => {
     expect(screen.getByTestId('dragon-head-panel')).toBeInTheDocument();
     expect(document.getElementById('dragonHead-panel')).toBeVisible();
     expect(document.getElementById('tdx-panel')).not.toBeVisible();
-    expect(document.getElementById('limitUp-panel')).not.toBeVisible();
 
     await user.click(screen.getByRole('tab', { name: /通达信美柱美阳阳/ }));
 
@@ -130,24 +135,12 @@ describe('StrategyPageClient', () => {
     expect(screen.getByTestId('tdx-scan-panel')).toBeInTheDocument();
     expect(document.getElementById('dragonHead-panel')).not.toBeVisible();
     expect(document.getElementById('tdx-panel')).toBeVisible();
-
-    await user.click(screen.getByRole('tab', { name: /涨停板筛选/ }));
-
-    expect(screen.getByRole('tab', { name: /涨停板筛选/ })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    expect(screen.getByTestId('limit-up-panel')).toBeInTheDocument();
-    expect(document.getElementById('tdx-panel')).not.toBeVisible();
-    expect(document.getElementById('limitUp-panel')).toBeVisible();
-
-    await user.click(screen.getByRole('tab', { name: /通达信美柱美阳阳/ }));
-
-    expect(screen.getByTestId('tdx-scan-panel')).toBeInTheDocument();
   });
 
-  it('opens the executable TDX workflow by default in production and remembers the last strategy', async () => {
+  it('opens the executable TDX workflow by default, remembers the last tab, and falls back from legacy limitUp storage', async () => {
     const user = userEvent.setup();
+    window.localStorage.setItem('qimen-strategy-active-tab', 'limitUp');
+
     const firstRender = renderInWorkbench(<StrategyPageClient />);
 
     expect(screen.getByRole('tab', { name: /通达信美柱美阳阳/ })).toHaveAttribute(
@@ -155,14 +148,15 @@ describe('StrategyPageClient', () => {
       'true',
     );
     expect(screen.getByTestId('strategy-page')).toHaveTextContent('数据按需加载');
+    expect(screen.getByTestId('strategy-page')).toHaveTextContent('两种策略');
     expect(screen.getByTestId('strategy-page')).not.toHaveTextContent('Live API 已就绪');
 
-    await user.click(screen.getByRole('tab', { name: /涨停板筛选/ }));
+    await user.click(screen.getByRole('tab', { name: /龙头博弈/ }));
     firstRender.unmount();
 
     renderInWorkbench(<StrategyPageClient />);
 
-    expect(await screen.findByRole('tab', { name: /涨停板筛选/ })).toHaveAttribute(
+    expect(await screen.findByRole('tab', { name: /龙头博弈/ })).toHaveAttribute(
       'aria-selected',
       'true',
     );
@@ -324,11 +318,17 @@ describe('StrategyPageClient', () => {
     ).toBeDisabled();
   });
 
-  it('runs TDX scan, sorts results, and pages through results', async () => {
+  it('runs TDX scan with optional 30-day limit-up close filter, sorts, paginates, and resets', async () => {
     const user = userEvent.setup();
 
     renderInWorkbench(<StrategyPageClient demoMode />);
     await user.click(screen.getByRole('tab', { name: /通达信美柱美阳阳/ }));
+
+    const tdxPanel = screen.getByTestId('tdx-scan-panel');
+    const limitUpCheckbox = within(tdxPanel).getByRole('checkbox', {
+      name: /过去 30 日以涨停收盘/,
+    });
+    expect(limitUpCheckbox).not.toBeChecked();
 
     await user.click(screen.getByRole('button', { name: '开始扫描' }));
 
@@ -336,6 +336,7 @@ describe('StrategyPageClient', () => {
     expect(mockedRequestTdxScan).toHaveBeenCalledWith(
       expect.objectContaining({
         signalType: 'both',
+        requireRecentLimitUp30d: false,
         page: 1,
         pageSize: 5,
       }),
@@ -343,13 +344,26 @@ describe('StrategyPageClient', () => {
 
     const sortedRowsBefore = screen.getAllByRole('row');
     expect(sortedRowsBefore[1]).toHaveTextContent('300750');
+    expect(sortedRowsBefore[1]).toHaveTextContent('涨停 2 次');
 
     await user.click(screen.getByRole('button', { name: /强度/ }));
 
     const sortedRowsAfter = screen.getAllByRole('row');
     expect(sortedRowsAfter[1]).toHaveTextContent('002594');
 
-    const tdxPanel = screen.getByTestId('tdx-scan-panel');
+    await user.click(limitUpCheckbox);
+    expect(limitUpCheckbox).toBeChecked();
+    await user.click(screen.getByRole('button', { name: '开始扫描' }));
+
+    expect(mockedRequestTdxScan).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        requireRecentLimitUp30d: true,
+      }),
+    );
+    const filteredTable = screen.getByTestId('tdx-result-table');
+    expect(filteredTable).toHaveTextContent('300750');
+    expect(filteredTable).toHaveTextContent('600036');
+    expect(filteredTable).not.toHaveTextContent('002594');
 
     await user.selectOptions(within(tdxPanel).getByLabelText('页大小'), '2');
     await user.clear(within(tdxPanel).getByLabelText('页码'));
@@ -358,24 +372,34 @@ describe('StrategyPageClient', () => {
 
     expect(mockedRequestTdxScan).toHaveBeenLastCalledWith(
       expect.objectContaining({
+        requireRecentLimitUp30d: true,
         page: 2,
         pageSize: 2,
       }),
     );
 
-    await user.click(within(screen.getByTestId('tdx-result-table')).getAllByRole('button', { name: '加入股票池' })[0]!);
+    await user.click(
+      within(screen.getByTestId('tdx-result-table')).getAllByRole('button', {
+        name: '加入股票池',
+      })[0]!,
+    );
 
     expect(await screen.findByRole('status')).toHaveTextContent('已将 1 只股票加入');
     expect(getActivePool()?.stocks).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          stockCode: '002594',
+          stockCode: '600036',
           addReason: 'tdx_signal',
           addDate: '2026-03-21',
+          limitUpCount: 1,
           addSource: expect.stringContaining('信号日'),
         }),
       ]),
     );
+
+    await user.click(screen.getByRole('button', { name: '重置条件' }));
+    expect(limitUpCheckbox).not.toBeChecked();
+    expect(screen.queryByTestId('tdx-result-table')).not.toBeInTheDocument();
   });
 
   it('shows scan source and cache notice when the service degrades gracefully', async () => {
@@ -402,73 +426,12 @@ describe('StrategyPageClient', () => {
     expect(screen.getByText('短期缓存命中')).toBeInTheDocument();
   });
 
-  it('shows limit-up results and error state', async () => {
-    const user = userEvent.setup();
-
-    renderInWorkbench(<StrategyPageClient demoMode />);
-
-    await user.click(screen.getByRole('tab', { name: /涨停板筛选/ }));
-    await user.click(screen.getByRole('button', { name: '执行筛选' }));
-
-    expect(await screen.findByTestId('limit-up-result-table')).toBeInTheDocument();
-    expect(mockedRequestLimitUp).toHaveBeenCalledWith(
-      expect.objectContaining({
-        lookbackDays: 30,
-        minLimitUpCount: 1,
-        page: 1,
-        pageSize: 5,
-        sortBy: 'limitUpCount',
-        sortOrder: 'desc',
-      }),
-    );
-
-    mockedRequestLimitUp.mockRejectedValueOnce({
-      code: 'API_ERROR',
-      message: '涨停筛选失败，请稍后重试。',
-    });
-
-    await user.click(screen.getByRole('button', { name: '执行筛选' }));
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('涨停筛选失败');
-
-    await user.click(screen.getByRole('button', { name: /涨停次数/ }));
-    await user.click(screen.getByRole('button', { name: '执行筛选' }));
-
-    expect(mockedRequestLimitUp).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        sortBy: 'limitUpCount',
-        sortOrder: 'asc',
-      }),
-    );
-
-    const rowButtons = within(screen.getByTestId('limit-up-result-table')).getAllByRole('button', {
-      name: '加入股票池',
-    });
-
-    await user.click(rowButtons[0]!);
-
-    expect(await screen.findByRole('status')).toHaveTextContent('已将 1 只股票加入');
-    expect(getActivePool()?.stocks).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          addReason: 'limit_up',
-          addDate: '2026-03-21',
-          addSource: expect.stringContaining('最近涨停'),
-        }),
-      ]),
-    );
-  });
-
-  it('shows estimated progress while tdx and limit-up requests are in flight', async () => {
+  it('shows estimated progress while tdx scan request is in flight', async () => {
     const user = userEvent.setup();
     const tdxDeferred = createDeferredPromise<ReturnType<typeof createTdxResponse>>();
-    const limitUpDeferred = createDeferredPromise<ReturnType<typeof createLimitUpResponse>>();
 
     mockedRequestTdxScan.mockReturnValueOnce(
       tdxDeferred.promise as ReturnType<typeof mockedRequestTdxScan>,
-    );
-    mockedRequestLimitUp.mockReturnValueOnce(
-      limitUpDeferred.promise as ReturnType<typeof mockedRequestLimitUp>,
     );
 
     renderInWorkbench(<StrategyPageClient demoMode />);
@@ -481,17 +444,9 @@ describe('StrategyPageClient', () => {
     tdxDeferred.resolve(createTdxResponse(1));
 
     expect(await screen.findByTestId('tdx-result-table')).toBeInTheDocument();
-    await user.click(screen.getByRole('tab', { name: /涨停板筛选/ }));
-    await user.click(screen.getByRole('button', { name: '执行筛选' }));
-
-    expect(await screen.findByTestId('limit-up-progress')).toHaveTextContent('预计 4-10 秒');
-
-    limitUpDeferred.resolve(createLimitUpResponse(1));
-
-    expect(await screen.findByTestId('limit-up-result-table')).toBeInTheDocument();
   });
 
-  it('renders mobile-native result cards for both strategy tabs', async () => {
+  it('renders mobile-native result cards with recent limit-up badges for TDX scan', async () => {
     const user = userEvent.setup();
 
     setViewportWidth(375);
@@ -513,17 +468,6 @@ describe('StrategyPageClient', () => {
     expect(tdxMobileList).toBeInTheDocument();
     expect(screen.queryByTestId('tdx-result-table')).not.toBeInTheDocument();
     expect(within(tdxMobileList).getAllByText('信号日 2026-03-20').length).toBeGreaterThan(0);
-
-    await user.click(screen.getByRole('tab', { name: /涨停板筛选/ }));
-    expect(screen.getByTestId('strategy-mobile-tab-caption')).toHaveTextContent(
-      '近 30 日涨停信号 + 股票池入口',
-    );
-    await user.click(screen.getByRole('button', { name: '执行筛选' }));
-
-    const limitUpMobileList = await screen.findByTestId('limit-up-result-mobile-list');
-
-    expect(limitUpMobileList).toBeInTheDocument();
-    expect(screen.queryByTestId('limit-up-result-table')).not.toBeInTheDocument();
-    expect(within(limitUpMobileList).getAllByText('涨停 3 次').length).toBeGreaterThan(0);
+    expect(within(tdxMobileList).getByText(/近30日涨停 2 次/)).toBeInTheDocument();
   });
 });

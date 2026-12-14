@@ -249,6 +249,73 @@ describe('tdx scan service', () => {
     expect(result.total).toBe(0);
   });
 
+  it('filters by 30-trading-day limit-up close and separates cache keys', async () => {
+    const historyWithoutLimitUp = createHistory(180);
+    const historyWithLimitUp = createHistory(180).map((bar, index, all) => {
+      if (index === 170) {
+        const prevClose = all[index - 1]!.close;
+        const limitUpClose = Number((prevClose * 1.1).toFixed(2));
+        return {
+          ...bar,
+          tradeDate: '2026-03-10',
+          close: limitUpClose,
+          high: limitUpClose,
+        };
+      }
+      return bar;
+    });
+    const historyCybOnlyTenPct = createHistory(180).map((bar, index, all) => {
+      if (index === 172) {
+        const prevClose = all[index - 1]!.close;
+        const gainTenClose = Number((prevClose * 1.1).toFixed(2));
+        return {
+          ...bar,
+          tradeDate: '2026-03-12',
+          close: gainTenClose,
+          high: gainTenClose,
+        };
+      }
+      return bar;
+    });
+
+    mockedGetMarketStockPool.mockResolvedValue([
+      createMarketItem('600001', '无涨停样本', 'SH'),
+      createMarketItem('600002', '主板涨停样本', 'SH'),
+      createMarketItem('300001', '创业板十点未涨停', 'CYB'),
+    ]);
+    mockedGetStockDailyHistory
+      .mockResolvedValueOnce(historyWithoutLimitUp)
+      .mockResolvedValueOnce(historyWithLimitUp)
+      .mockResolvedValueOnce(historyCybOnlyTenPct);
+    mockedCalculateTdxIndicators.mockReturnValue(
+      createIndicator({ signalStrength: 4.0, meiYangYang: true }),
+    );
+
+    const unfiltered = await scanTdxSignals({
+      signalType: 'meiYangYang',
+      requireRecentLimitUp30d: false,
+      page: 1,
+      pageSize: 10,
+    });
+
+    expect(unfiltered.total).toBe(3);
+
+    const filtered = await scanTdxSignals({
+      signalType: 'meiYangYang',
+      requireRecentLimitUp30d: true,
+      page: 1,
+      pageSize: 10,
+    });
+
+    expect(filtered.total).toBe(1);
+    expect(filtered.meta.cached).toBe(false);
+    expect(filtered.items[0]).toMatchObject({
+      stockCode: '600002',
+      recentLimitUpCount30d: 1,
+      lastLimitUpDate30d: '2026-03-10',
+    });
+  });
+
   it('falls back to recent limit-up stocks when the market pool source is unavailable', async () => {
     mockedGetMarketStockPool.mockRejectedValueOnce(
       new AppError(ERROR_CODES.DATA_SOURCE_ERROR, 502),

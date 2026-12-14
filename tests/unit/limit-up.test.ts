@@ -5,6 +5,7 @@ import {
   filterLimitUpStocks,
   isLimitUp,
   resetLimitUpCacheForTests,
+  summarizeRecentLimitUpCloses,
 } from '@/lib/services/limit-up';
 import { isStStockName } from '@/lib/services/stock-data';
 import { getStockDailyHistory } from '@/lib/services/stock-history';
@@ -113,13 +114,68 @@ describe('limit-up screening', () => {
     fetchMock.mockRestore();
   });
 
-  it('detects limit-up thresholds by board and excludes 688 stocks', () => {
+  it('detects limit-up thresholds by board including BJ and ST rules', () => {
     expect(isLimitUp(10.99, 10, '600000')).toBe(true);
     expect(isLimitUp(10.98, 10, '600000')).toBe(false);
     expect(isLimitUp(11.99, 10, '300000')).toBe(true);
     expect(isLimitUp(11.98, 10, '300000')).toBe(false);
     expect(isLimitUp(11.99, 10, '688001')).toBe(true);
     expect(isLimitUp(11.98, 10, '688001')).toBe(false);
+    expect(isLimitUp(12.99, 10, '920092')).toBe(true);
+    expect(isLimitUp(12.98, 10, '920092')).toBe(false);
+    expect(isLimitUp(12.99, 10, '830001')).toBe(true);
+    expect(isLimitUp(10.49, 10, '600005', 'ST测试')).toBe(true);
+    expect(isLimitUp(10.48, 10, '600005', '*ST测试')).toBe(false);
+    expect(isLimitUp(11.0, 10, '300005', '*ST创业')).toBe(false);
+    expect(isLimitUp(11.99, 10, '300005', '*ST创业')).toBe(true);
+  });
+
+  it('summarizes limit-up closes strictly within the last 30 trading days', () => {
+    const barsWithOutsideLimitUp = createHistory({
+      startDate: '2026-01-01',
+      length: 40,
+      market: 'SH',
+      limitUpIndices: [9], // 31st trading day from end (index 9 when length=40 -> window starts at 10)
+    }).map((item) => ({ date: item.tradeDate, close: item.close }));
+
+    expect(summarizeRecentLimitUpCloses(barsWithOutsideLimitUp, '600001', '普通主板')).toEqual({
+      hasLimitUp: false,
+      limitUpCount: 0,
+      limitUpDates: [],
+      lastLimitUpDate: undefined,
+      lookbackTradingDays: 30,
+    });
+
+    const barsWithBoundaryAndRecent = createHistory({
+      startDate: '2026-01-01',
+      length: 40,
+      market: 'SH',
+      limitUpIndices: [9, 10, 38],
+    }).map((item) => ({ date: item.tradeDate, close: item.close }));
+
+    expect(
+      summarizeRecentLimitUpCloses(barsWithBoundaryAndRecent, '600001', '普通主板'),
+    ).toEqual({
+      hasLimitUp: true,
+      limitUpCount: 2,
+      limitUpDates: [
+        barsWithBoundaryAndRecent[10]!.date,
+        barsWithBoundaryAndRecent[38]!.date,
+      ],
+      lastLimitUpDate: barsWithBoundaryAndRecent[38]!.date,
+      lookbackTradingDays: 30,
+    });
+
+    const cybTenPercentNotLimitUp = createHistory({
+      startDate: '2026-01-01',
+      length: 35,
+      market: 'SH', // generates +10% close, below CYB 20% limit-up threshold
+      limitUpIndices: [30],
+    }).map((item) => ({ date: item.tradeDate, close: item.close }));
+
+    expect(
+      summarizeRecentLimitUpCloses(cybTenPercentNotLimitUp, '300750', '创业板样本').hasLimitUp,
+    ).toBe(false);
   });
 
   it('filters stocks, sorts results, paginates, and caches repeated requests', async () => {

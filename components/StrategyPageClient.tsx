@@ -4,11 +4,10 @@ import Link from 'next/link';
 import { useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 
 import { DragonHeadPanel } from '@/components/DragonHeadPanel';
-import { LimitUpPanel } from '@/components/LimitUpPanel';
 import { TdxScanPanel } from '@/components/TdxScanPanel';
 import { useWorkspaceSettings } from '@/components/providers/WorkspaceSettingsProvider';
 import type { DragonHeadCandidate, DragonHeadMode } from '@/lib/contracts/dragon-head';
-import type { LimitUpStock, PoolStock } from '@/lib/contracts/strategy';
+import type { PoolStock } from '@/lib/contracts/strategy';
 import { useToast } from '@/lib/hooks/use-toast';
 import type { TdxScanResult } from '@/lib/tdx/types';
 import { addToPool, createPool, getActivePool } from '@/lib/services/stock-pool';
@@ -20,7 +19,7 @@ type StrategyPageClientProps = {
   mockMode?: DragonHeadMode;
 };
 
-type StrategyTab = 'dragonHead' | 'tdx' | 'limitUp';
+type StrategyTab = 'dragonHead' | 'tdx';
 
 const STRATEGY_TAB_STORAGE_KEY = 'qimen-strategy-active-tab';
 const STRATEGY_TAB_CHANGE_EVENT = 'qimen-strategy-tab-change';
@@ -46,17 +45,10 @@ const STRATEGY_TABS: Array<{
     mobileHint: '全市场',
     caption: 'TDX 逐行翻译 + 全市场扫描',
   },
-  {
-    id: 'limitUp',
-    label: '涨停板筛选',
-    mobileLabel: '涨停回溯',
-    mobileHint: '近 30 日',
-    caption: '近 30 日涨停信号 + 股票池入口',
-  },
 ];
 
 function isStrategyTab(value: string | null): value is StrategyTab {
-  return value === 'dragonHead' || value === 'tdx' || value === 'limitUp';
+  return value === 'dragonHead' || value === 'tdx';
 }
 
 function subscribeToStrategyTab(onStoreChange: () => void) {
@@ -142,12 +134,16 @@ export function StrategyPageClient({ initialTab, demoMode = false, mockMode }: S
         : item.meiYangYang
           ? 'meiYangYang'
           : 'meiZhu';
-    const addSource =
+    const baseSource =
       item.meiZhu && item.meiYangYang
         ? `美柱 + 美阳阳共振 / 信号日 ${item.signalDate}`
         : item.meiYangYang
           ? `美阳阳扫描 / 信号日 ${item.signalDate}`
           : `美柱扫描 / 信号日 ${item.signalDate}`;
+    const addSource =
+      (item.recentLimitUpCount30d ?? 0) > 0
+        ? `${baseSource} / 近30日涨停 ${item.recentLimitUpCount30d} 次`
+        : baseSource;
 
     return {
       stockCode: item.stockCode,
@@ -157,20 +153,9 @@ export function StrategyPageClient({ initialTab, demoMode = false, mockMode }: S
       addDate,
       addSource,
       tdxSignalType,
-    };
-  }
-
-  function mapLimitUpStockToPool(item: LimitUpStock): PoolStock {
-    const addDate = getShanghaiDateString();
-
-    return {
-      stockCode: item.stockCode,
-      stockName: item.stockName,
-      market: item.market,
-      addReason: 'limit_up',
-      addDate,
-      addSource: `近 30 日涨停 ${item.limitUpCount} 次 / 最近涨停 ${item.lastLimitUpDate}`,
-      limitUpCount: item.limitUpCount,
+      ...((item.recentLimitUpCount30d ?? 0) > 0
+        ? { limitUpCount: item.recentLimitUpCount30d }
+        : {}),
     };
   }
 
@@ -202,12 +187,12 @@ export function StrategyPageClient({ initialTab, demoMode = false, mockMode }: S
           <p className="mystic-section-label">策略选股</p>
           <h2>多策略选股工作台</h2>
           <p>
-            根据数据可用性选择龙头强度、TDX 信号或涨停回溯，结果可以直接加入股票池继续复核。
+            根据数据可用性选择龙头强度或 TDX 信号（支持叠加过去 30 日涨停收盘过滤），结果可以直接加入股票池继续复核。
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <span className="mystic-chip">{demoMode ? '演示数据模式' : '数据按需加载'}</span>
-          <span className="mystic-chip">三种策略</span>
+          <span className="mystic-chip">两种策略</span>
           <span className="mystic-chip">结果可直接入池</span>
           <Link className="mystic-chip" href="/stock-pool">
             {activePool
@@ -289,20 +274,6 @@ export function StrategyPageClient({ initialTab, demoMode = false, mockMode }: S
               demoMode={demoMode}
               onAddAllStocks={(items) => commitPoolStocks(items.map(mapTdxStockToPool))}
               onAddStock={(item) => commitPoolStocks([mapTdxStockToPool(item)])}
-              poolStockCodes={activePool?.stocks.map((stock) => stock.stockCode)}
-            />
-          </div>
-          <div
-            aria-labelledby="limitUp-tab"
-            hidden={activeTab !== 'limitUp'}
-            id="limitUp-panel"
-            role="tabpanel"
-          >
-            <LimitUpPanel
-              activePoolName={activePool?.name}
-              demoMode={demoMode}
-              onAddAllStocks={(items) => commitPoolStocks(items.map(mapLimitUpStockToPool))}
-              onAddStock={(item) => commitPoolStocks([mapLimitUpStockToPool(item)])}
               poolStockCodes={activePool?.stocks.map((stock) => stock.stockCode)}
             />
           </div>

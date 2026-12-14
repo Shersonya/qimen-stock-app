@@ -11,7 +11,14 @@ import type { TdxScanRequest, TdxScanResponse } from '@/lib/contracts/strategy';
 import type { TdxScanResult } from '@/lib/tdx/types';
 import { toApiError } from '@/lib/utils/api-error';
 
-type TdxSortKey = 'signalStrength' | 'trueCGain' | 'biasRate' | 'volumeRatio' | 'closePrice' | 'signalDate';
+type TdxSortKey =
+  | 'signalStrength'
+  | 'recentLimitUpCount30d'
+  | 'trueCGain'
+  | 'biasRate'
+  | 'volumeRatio'
+  | 'closePrice'
+  | 'signalDate';
 
 type TdxScanPanelProps = {
   demoMode?: boolean;
@@ -23,6 +30,7 @@ type TdxScanPanelProps = {
 
 const SORT_LABELS: Record<TdxSortKey, string> = {
   signalStrength: '强度',
+  recentLimitUpCount30d: '近30日涨停',
   trueCGain: '真C涨幅',
   biasRate: '乖离率',
   volumeRatio: '量比',
@@ -40,6 +48,7 @@ const DEFAULT_REQUEST: TdxScanRequest = {
   signalType: 'both',
   requireMaUp: false,
   requireFiveLinesBull: false,
+  requireRecentLimitUp30d: false,
   maxBiasRate: 13,
   minSignalStrength: 0,
   page: 1,
@@ -49,6 +58,16 @@ const DEFAULT_REQUEST: TdxScanRequest = {
 function compareValues(left: TdxScanResult, right: TdxScanResult, key: TdxSortKey) {
   if (key === 'signalDate') {
     return left.signalDate.localeCompare(right.signalDate);
+  }
+
+  if (key === 'recentLimitUpCount30d') {
+    const countDiff = (left.recentLimitUpCount30d ?? 0) - (right.recentLimitUpCount30d ?? 0);
+
+    if (countDiff !== 0) {
+      return countDiff;
+    }
+
+    return (left.lastLimitUpDate30d ?? '').localeCompare(right.lastLimitUpDate30d ?? '');
   }
 
   return (left[key] as number) - (right[key] as number);
@@ -67,6 +86,7 @@ export function TdxScanPanel({
   const [sortKey, setSortKey] = useState<TdxSortKey>('signalStrength');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [result, setResult] = useState<TdxScanResponse | null>(null);
+  const [appliedLimitUpFilter, setAppliedLimitUpFilter] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isMobileViewport = useIsMobileViewport();
@@ -93,6 +113,7 @@ export function TdxScanPanel({
     try {
       const payload = await requestTdxScan(nextRequest);
       setResult(payload);
+      setAppliedLimitUpFilter(Boolean(nextRequest.requireRecentLimitUp30d));
       setPageInput(String(payload.page));
       setPageSizeInput(String(payload.pageSize));
       setRequest({
@@ -164,7 +185,7 @@ export function TdxScanPanel({
             策略扫描表单
           </h3>
           <p className="mt-3 max-w-3xl text-sm text-[var(--text-secondary)]">
-            按信号强度、均线趋势和偏离率扫描当前市场池，结果支持排序、分页和直接加入股票池。
+            按信号强度、均线趋势、偏离率和近 30 日涨停收盘条件扫描当前市场池，结果支持排序、分页和直接加入股票池。
           </p>
         </div>
         <span className="mystic-chip">{demoMode ? '演示数据' : '实时扫描'}</span>
@@ -220,6 +241,17 @@ export function TdxScanPanel({
                 type="checkbox"
               />
               要求五线多头
+            </label>
+
+            <label className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-[var(--text-secondary)] sm:col-span-2">
+              <input
+                checked={Boolean(request.requireRecentLimitUp30d)}
+                onChange={(event) =>
+                  updateRequest('requireRecentLimitUp30d', event.target.checked)
+                }
+                type="checkbox"
+              />
+              过去 30 日以涨停收盘
             </label>
 
             <label className="block">
@@ -292,6 +324,7 @@ export function TdxScanPanel({
                 setPageSizeInput(String(DEFAULT_REQUEST.pageSize));
                 setSortKey('signalStrength');
                 setSortOrder('desc');
+                setAppliedLimitUpFilter(false);
                 setResult(null);
                 setError(null);
               }}
@@ -364,6 +397,9 @@ export function TdxScanPanel({
                 扫描宇宙 {UNIVERSE_SOURCE_LABELS[result.meta.universeSource]}
               </span>
               <span className="mystic-chip">宇宙样本 {result.meta.universeSize}</span>
+              {appliedLimitUpFilter ? (
+                <span className="mystic-chip">过去 30 日涨停收盘</span>
+              ) : null}
               {result.meta.cached ? <span className="mystic-chip">短期缓存命中</span> : null}
             </div>
           ) : null}
@@ -412,6 +448,12 @@ export function TdxScanPanel({
                   <div className="mt-3 flex flex-wrap gap-2">
                     {item.meiZhu ? <span className="mystic-chip">美柱</span> : null}
                     {item.meiYangYang ? <span className="mystic-chip">美阳阳</span> : null}
+                    {(item.recentLimitUpCount30d ?? 0) > 0 ? (
+                      <span className="mystic-chip">
+                        近30日涨停 {item.recentLimitUpCount30d} 次
+                        {item.lastLimitUpDate30d ? ` · ${item.lastLimitUpDate30d}` : ''}
+                      </span>
+                    ) : null}
                     <span className="mystic-chip">强度 {item.signalStrength.toFixed(2)}</span>
                   </div>
 
@@ -453,6 +495,16 @@ export function TdxScanPanel({
                     <th>名称</th>
                     <th>信号</th>
                     <th>
+                      <button
+                        className="workbench-link-button"
+                        type="button"
+                        onClick={() => changeSort('recentLimitUpCount30d')}
+                      >
+                        近30日涨停{' '}
+                        {sortKey === 'recentLimitUpCount30d' ? (sortOrder === 'desc' ? '↓' : '↑') : ''}
+                      </button>
+                    </th>
+                    <th>
                       <button className="workbench-link-button" type="button" onClick={() => changeSort('signalStrength')}>
                         强度 {sortKey === 'signalStrength' ? (sortOrder === 'desc' ? '↓' : '↑') : ''}
                       </button>
@@ -488,6 +540,22 @@ export function TdxScanPanel({
                           {item.meiZhu ? <span className="mystic-chip">美柱</span> : null}
                           {item.meiYangYang ? <span className="mystic-chip">美阳阳</span> : null}
                         </div>
+                      </td>
+                      <td>
+                        {(item.recentLimitUpCount30d ?? 0) > 0 ? (
+                          <div>
+                            <span className="mystic-chip">
+                              涨停 {item.recentLimitUpCount30d} 次
+                            </span>
+                            {item.lastLimitUpDate30d ? (
+                              <div className="mt-1 text-xs text-[var(--text-muted)]">
+                                最近 {item.lastLimitUpDate30d}
+                              </div>
+                            ) : null}
+                          </div>
+                        ) : (
+                          <span className="text-xs text-[var(--text-muted)]">—</span>
+                        )}
                       </td>
                       <td>{item.signalStrength.toFixed(2)}</td>
                       <td>{item.trueCGain.toFixed(2)}%</td>

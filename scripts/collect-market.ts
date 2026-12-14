@@ -140,6 +140,7 @@ async function collect() {
       minSignalStrength: -Infinity,
       requireMaUp: false,
       requireFiveLinesBull: false,
+      requireRecentLimitUp30d: false,
       maxBiasRate: Infinity,
       page: 1,
       pageSize: 200,

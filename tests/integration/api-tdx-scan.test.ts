@@ -57,6 +57,7 @@ describe('POST /api/tdx-scan', () => {
       createRequest({
         signalType: 'meiYangYang',
         requireMaUp: true,
+        requireRecentLimitUp30d: true,
         page: 1,
         pageSize: 50,
       }),
@@ -74,6 +75,7 @@ describe('POST /api/tdx-scan', () => {
       signalType: 'meiYangYang',
       requireMaUp: true,
       requireFiveLinesBull: undefined,
+      requireRecentLimitUp30d: true,
       maxBiasRate: undefined,
       minSignalStrength: undefined,
       page: 1,

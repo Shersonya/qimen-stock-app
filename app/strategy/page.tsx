@@ -16,9 +16,7 @@ export default async function StrategyPage({
   return (
     <StrategyPageClient
       initialTab={
-        params.tab === 'dragonHead' ||
-        params.tab === 'tdx' ||
-        params.tab === 'limitUp'
+        params.tab === 'dragonHead' || params.tab === 'tdx'
           ? params.tab
           : undefined
       }

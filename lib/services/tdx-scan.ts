@@ -6,6 +6,10 @@ import type {
 } from '@/lib/contracts/strategy';
 import { ERROR_CODES, type Market } from '@/lib/contracts/qimen';
 import { AppError } from '@/lib/errors';
+import {
+  RECENT_LIMIT_UP_LOOKBACK_DAYS,
+  summarizeRecentLimitUpCloses,
+} from '@/lib/limit-up-rules';
 import { filterLimitUpStocks } from '@/lib/services/limit-up';
 import { calculateTdxIndicators } from '@/lib/tdx/engine';
 import type { ExtendedKLineBar } from '@/lib/tdx/types';
@@ -81,6 +85,7 @@ function normalizeRequest(request: TdxScanRequest) {
     signalType: request.signalType ?? 'both',
     requireMaUp: request.requireMaUp === true,
     requireFiveLinesBull: request.requireFiveLinesBull === true,
+    requireRecentLimitUp30d: request.requireRecentLimitUp30d === true,
     maxBiasRate:
       Number.isFinite(request.maxBiasRate) && request.maxBiasRate !== undefined
         ? Number(request.maxBiasRate)
@@ -153,6 +158,7 @@ function buildScanCacheKey(normalized: ReturnType<typeof normalizeRequest>, scan
     signalType: normalized.signalType,
     requireMaUp: normalized.requireMaUp,
     requireFiveLinesBull: normalized.requireFiveLinesBull,
+    requireRecentLimitUp30d: normalized.requireRecentLimitUp30d,
     maxBiasRate: Number.isFinite(normalized.maxBiasRate) ? normalized.maxBiasRate : 'all',
     minSignalStrength: normalized.minSignalStrength,
     scanDate,
@@ -311,6 +317,17 @@ export async function buildScanSnapshot(
         return null;
       }
 
+      const limitUpSummary = summarizeRecentLimitUpCloses(
+        bars,
+        item.code,
+        item.name,
+        RECENT_LIMIT_UP_LOOKBACK_DAYS,
+      );
+
+      if (normalized.requireRecentLimitUp30d && !limitUpSummary.hasLimitUp) {
+        return null;
+      }
+
       const latestBar = bars.at(-1);
       const lastMeiZhuIndex = indicators.findLastIndex((entry) => entry.meiZhu > 0);
 
@@ -334,6 +351,10 @@ export async function buildScanSnapshot(
         fiveLinesBull: latest.fiveLinesBull,
         biasRate: latest.biasRate,
         volumeRatio: Number(latest.X_14),
+        recentLimitUpCount30d: limitUpSummary.limitUpCount,
+        ...(limitUpSummary.lastLimitUpDate
+          ? { lastLimitUpDate30d: limitUpSummary.lastLimitUpDate }
+          : {}),
       };
     } catch (error) {
       historyFailureCount += 1;
@@ -436,13 +457,51 @@ export async function scanTdxSignals(
   const normalized = normalizeRequest(request);
   const edition=await dailySnapshot();
   if(edition){
-    const {scan,asOf}=edition;
-    const items=scan.items.filter(i=>
-      (normalized.signalType==='meiZhu'?i.meiZhu:normalized.signalType==='meiYangYang'?i.meiYangYang:true)
-      && (!normalized.requireMaUp||i.maUp) && (!normalized.requireFiveLinesBull||i.fiveLinesBull)
-      && i.biasRate<=normalized.maxBiasRate && i.signalStrength>=normalized.minSignalStrength);
+    const {scan,limit,asOf}=edition;
+    const limitByCode = new Map(limit.items.map((entry) => [entry.stockCode, entry]));
+    const hasPrecomputed30d =
+      scan.items.length > 0 &&
+      scan.items.every((entry) => typeof entry.recentLimitUpCount30d === 'number');
+    const items = scan.items
+      .map((entry) => {
+        const limitMatch = limitByCode.get(entry.stockCode);
+        const recentLimitUpCount30d =
+          typeof entry.recentLimitUpCount30d === 'number'
+            ? Math.max(entry.recentLimitUpCount30d, limitMatch?.limitUpCount ?? 0)
+            : (limitMatch?.limitUpCount ?? 0);
+        const lastLimitUpDate30d =
+          entry.lastLimitUpDate30d && limitMatch?.lastLimitUpDate
+            ? entry.lastLimitUpDate30d >= limitMatch.lastLimitUpDate
+              ? entry.lastLimitUpDate30d
+              : limitMatch.lastLimitUpDate
+            : (entry.lastLimitUpDate30d ?? limitMatch?.lastLimitUpDate);
+
+        return {
+          ...entry,
+          recentLimitUpCount30d,
+          ...(lastLimitUpDate30d ? { lastLimitUpDate30d } : {}),
+        };
+      })
+      .filter(
+        (entry) =>
+          (normalized.signalType === 'meiZhu'
+            ? entry.meiZhu
+            : normalized.signalType === 'meiYangYang'
+              ? entry.meiYangYang
+              : true) &&
+          (!normalized.requireMaUp || entry.maUp) &&
+          (!normalized.requireFiveLinesBull || entry.fiveLinesBull) &&
+          (!normalized.requireRecentLimitUp30d || (entry.recentLimitUpCount30d ?? 0) > 0) &&
+          entry.biasRate <= normalized.maxBiasRate &&
+          entry.signalStrength >= normalized.minSignalStrength,
+      );
     const result=buildPagedResponse({items,scanDate:asOf,universeSource:'market_pool',universeSize:scan.processedHistoryCount},normalized.page,normalized.pageSize,true);
-    result.meta.notice=asOf+' 收盘信号 · 可计算日线 '+scan.processedHistoryCount+' / '+scan.universeSize+' 只，缺失及日线不足标的未纳入。成交量统一为手，缺少成交额时按收盘价估算。不同来源的复权与成交额口径可能影响信号。';
+    const limitUpNotice = normalized.requireRecentLimitUp30d
+      ? hasPrecomputed30d
+        ? ' 已筛选过去 30 个交易日有涨停收盘标的。'
+        : ` 当前收盘快照涨停池覆盖最近 ${limit.tradingDates.length} 个有数据交易日，已按该窗口筛选涨停收盘标的。`
+      : '';
+    result.meta.notice=asOf+' 收盘信号 · 可计算日线 '+scan.processedHistoryCount+' / '+scan.universeSize+' 只，缺失及日线不足标的未纳入。成交量统一为手，缺少成交额时按收盘价估算。不同来源的复权与成交额口径可能影响信号。'+limitUpNotice;
     return result;
   }
   const scanDate = getShanghaiDateString();

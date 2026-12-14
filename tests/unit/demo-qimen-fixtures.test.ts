@@ -7,6 +7,7 @@ import {
   getDemoDragonHeadMonitorResponse,
   getDemoMarketScreenResponse,
   getDemoQimenResponse,
+  getDemoTdxScanResponse,
 } from '@/lib/demo-fixtures';
 import { generatePlumAnalysisFromOpenPrice } from '@/lib/plum/engine';
 import { analyzeStockForMarketScreen } from '@/lib/qimen/analysis';
@@ -170,4 +171,26 @@ describe('generated Qimen demo fixtures', () => {
       }
     },
   );
+
+  it('filters demo TDX scan results by signal and 30-day limit-up close condition', () => {
+    const unfiltered = getDemoTdxScanResponse({
+      signalType: 'both',
+      requireRecentLimitUp30d: false,
+      page: 1,
+      pageSize: 10,
+    });
+    const limitUpOnly = getDemoTdxScanResponse({
+      signalType: 'both',
+      requireRecentLimitUp30d: true,
+      page: 1,
+      pageSize: 10,
+    });
+
+    expect(unfiltered.total).toBe(3);
+    expect(limitUpOnly.total).toBe(2);
+    expect(limitUpOnly.items.map((item) => item.stockCode)).toEqual([
+      '300750',
+      '600036',
+    ]);
+  });
 });

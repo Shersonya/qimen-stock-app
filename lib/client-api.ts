@@ -117,7 +117,7 @@ export async function requestTdxScan(
   request: TdxScanRequest,
 ): Promise<TdxScanResponse> {
   if (isDemoMode()) {
-    return getDemoTdxScanResponse();
+    return getDemoTdxScanResponse(request);
   }
 
   return postJson<TdxScanResponse>('/api/tdx-scan', request);

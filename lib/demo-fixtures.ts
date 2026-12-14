@@ -16,6 +16,7 @@ import type {
   LimitUpFilterResponse,
   PoolStockDiagnosis,
   StockPool,
+  TdxScanRequest,
   TdxScanResponse,
 } from '@/lib/contracts/strategy';
 import generatedDemoQimenFixtures from '@/data/demo-qimen.generated.json';
@@ -606,6 +607,8 @@ const demoTdxScanPayload: TdxScanResponse = {
       fiveLinesBull: true,
       biasRate: 8.4,
       volumeRatio: 2.1,
+      recentLimitUpCount30d: 2,
+      lastLimitUpDate30d: '2026-03-18',
     },
     {
       stockCode: '002594',
@@ -622,6 +625,7 @@ const demoTdxScanPayload: TdxScanResponse = {
       fiveLinesBull: false,
       biasRate: 7.2,
       volumeRatio: 1.8,
+      recentLimitUpCount30d: 0,
     },
     {
       stockCode: '600036',
@@ -639,6 +643,8 @@ const demoTdxScanPayload: TdxScanResponse = {
       fiveLinesBull: true,
       biasRate: 5.9,
       volumeRatio: 1.5,
+      recentLimitUpCount30d: 1,
+      lastLimitUpDate30d: '2026-03-12',
     },
   ],
 };
@@ -823,8 +829,71 @@ export function getDemoMarketDashboardResponse(): MarketDashboardResponse {
   return demoMarketDashboardPayload;
 }
 
-export function getDemoTdxScanResponse(): TdxScanResponse {
-  return demoTdxScanPayload;
+export function getDemoTdxScanResponse(
+  request?: TdxScanRequest,
+): TdxScanResponse {
+  if (!request) {
+    return demoTdxScanPayload;
+  }
+
+  const signalType = request.signalType ?? 'both';
+  const maxBiasRate =
+    Number.isFinite(request.maxBiasRate) && request.maxBiasRate !== undefined
+      ? Number(request.maxBiasRate)
+      : Number.POSITIVE_INFINITY;
+  const minSignalStrength =
+    Number.isFinite(request.minSignalStrength) && request.minSignalStrength !== undefined
+      ? Number(request.minSignalStrength)
+      : 0;
+  const page =
+    Number.isFinite(request.page) && request.page && request.page >= 1
+      ? Math.floor(request.page)
+      : 1;
+  const pageSize =
+    Number.isFinite(request.pageSize) && request.pageSize && request.pageSize >= 1
+      ? Math.floor(request.pageSize)
+      : demoTdxScanPayload.pageSize;
+
+  const filtered = demoTdxScanPayload.items.filter((item) => {
+    const matchesSignal =
+      signalType === 'meiZhu'
+        ? item.meiZhu
+        : signalType === 'meiYangYang'
+          ? item.meiYangYang
+          : item.meiZhu || item.meiYangYang;
+
+    if (!matchesSignal) {
+      return false;
+    }
+
+    if (request.requireMaUp && !item.maUp) {
+      return false;
+    }
+
+    if (request.requireFiveLinesBull && !item.fiveLinesBull) {
+      return false;
+    }
+
+    if (request.requireRecentLimitUp30d && !(item.recentLimitUpCount30d && item.recentLimitUpCount30d > 0)) {
+      return false;
+    }
+
+    if (item.biasRate > maxBiasRate) {
+      return false;
+    }
+
+    return item.signalStrength >= minSignalStrength;
+  });
+
+  const startIndex = (page - 1) * pageSize;
+
+  return {
+    ...demoTdxScanPayload,
+    total: filtered.length,
+    page,
+    pageSize,
+    items: filtered.slice(startIndex, startIndex + pageSize),
+  };
 }
 
 export function getDemoLimitUpResponse(): LimitUpFilterResponse {

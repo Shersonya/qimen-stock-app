@@ -188,6 +188,34 @@ const smokeCases: SmokeCase[] = [
   },
   {
     kind: 'api',
+    name: 'api:tdx-scan:limit-up-30d',
+    path: '/api/tdx-scan',
+    body: {
+      signalType: 'both',
+      requireRecentLimitUp30d: true,
+      page: 1,
+      pageSize: 5,
+    },
+    summarize: (payload) => {
+      const data = asRecord(payload);
+      const items = asArray(data.items);
+      const firstItem = asRecord(items[0]);
+      const base = asRecord(data.meta);
+      if (
+        items.some((entry) => !(Number(asRecord(entry).recentLimitUpCount30d) > 0))
+      ) {
+        throw new Error('近 30 日涨停过滤返回了未命中涨停的标的');
+      }
+      return {
+        total: data.total ?? null,
+        universeSource: base.universeSource ?? null,
+        first: firstItem.stockCode ?? '(none)',
+        firstLimitUpCount: firstItem.recentLimitUpCount30d ?? 0,
+      };
+    },
+  },
+  {
+    kind: 'api',
     name: 'api:limit-up',
     path: '/api/limit-up',
     body: {

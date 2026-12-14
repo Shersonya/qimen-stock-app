@@ -422,7 +422,7 @@ export function WorkbenchShell({
                 <span aria-hidden="true"><ChartCandlestick size={19}/></span>
                 <span>
                   <strong>策略选股</strong>
-                  <small>龙头、TDX 与涨停回溯</small>
+                  <small>龙头博弈与 TDX 扫描</small>
                 </span>
               </Link>
             </div>

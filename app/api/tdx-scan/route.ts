@@ -17,6 +17,7 @@ export async function POST(request: NextRequest) {
       signalType: payload.signalType ?? 'both',
       requireMaUp: payload.requireMaUp,
       requireFiveLinesBull: payload.requireFiveLinesBull,
+      requireRecentLimitUp30d: payload.requireRecentLimitUp30d,
       maxBiasRate: payload.maxBiasRate,
       minSignalStrength: payload.minSignalStrength,
       page: payload.page,

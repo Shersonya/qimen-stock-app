@@ -27,6 +27,7 @@ export type TdxScanRequest = {
   signalType: 'meiZhu' | 'meiYangYang' | 'both';
   requireMaUp?: boolean;
   requireFiveLinesBull?: boolean;
+  requireRecentLimitUp30d?: boolean;
   maxBiasRate?: number;
   minSignalStrength?: number;
   page?: number;

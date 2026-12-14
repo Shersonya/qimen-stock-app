@@ -8,6 +8,7 @@ import {
   dailyPacket,
 } from '@/lib/services/snapshot';
 import { getResearchHistory } from '@/lib/services/backtest';
+import { scanTdxSignals } from '@/lib/services/tdx-scan';
 
 jest.unmock('@/lib/services/snapshot');
 
@@ -45,6 +46,36 @@ describe('published market close', () => {
       expect(spy).toHaveBeenCalledTimes(1);
     } finally {
       spy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('filters daily snapshot TDX scans by recent limit-up close', async () => {
+    jest.useFakeTimers().setSystemTime(new Date(sample.generatedAt));
+    try {
+      const all = await scanTdxSignals({
+        signalType: 'both',
+        requireRecentLimitUp30d: false,
+        page: 1,
+        pageSize: 10,
+      });
+      const limitUpOnly = await scanTdxSignals({
+        signalType: 'both',
+        requireRecentLimitUp30d: true,
+        page: 1,
+        pageSize: 10,
+      });
+
+      expect(all.total).toBeGreaterThan(limitUpOnly.total);
+      expect(limitUpOnly.total).toBeGreaterThan(0);
+      expect(limitUpOnly.items.length).toBeGreaterThan(0);
+      expect(
+        limitUpOnly.items.every(
+          (item) => (item.recentLimitUpCount30d ?? 0) > 0 && Boolean(item.lastLimitUpDate30d),
+        ),
+      ).toBe(true);
+      expect(limitUpOnly.meta.notice).toContain('涨停');
+    } finally {
       jest.useRealTimers();
     }
   });

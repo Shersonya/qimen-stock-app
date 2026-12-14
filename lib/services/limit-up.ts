@@ -5,6 +5,12 @@ import {
   type LimitUpStock,
 } from '@/lib/contracts/strategy';
 import { getBundledLimitUpSnapshot } from '@/lib/fallback-data/limit-up';
+import {
+  RECENT_LIMIT_UP_LOOKBACK_DAYS,
+  isLimitUp,
+  summarizeRecentLimitUpCloses,
+  type RecentLimitUpSummary,
+} from '@/lib/limit-up-rules';
 import { isStStockName } from '@/lib/services/stock-data';
 import { getStockDailyHistory } from '@/lib/services/stock-history';
 import { mapWithConcurrency } from '@/lib/utils/async';
@@ -15,7 +21,13 @@ import {
   toCompactDateString,
 } from '@/lib/utils/date';
 
-const DEFAULT_LOOKBACK_DAYS = 30;
+export {
+  RECENT_LIMIT_UP_LOOKBACK_DAYS,
+  isLimitUp,
+  summarizeRecentLimitUpCloses,
+  type RecentLimitUpSummary,
+};
+const DEFAULT_LOOKBACK_DAYS = RECENT_LIMIT_UP_LOOKBACK_DAYS;
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 200;
 const CACHE_TTL_MS = 30 * 60 * 1000;
@@ -114,36 +126,6 @@ function getHistoryWindow(lookbackDays: number): { beg: string; end: string } {
   const beg = shiftDateString(end, -(lookbackDays + HISTORY_FETCH_BUFFER_DAYS));
 
   return { beg, end };
-}
-
-function getLimitUpThreshold(stockCode: string): number {
-  if (/^688/.test(stockCode)) {
-    return 1.199;
-  }
-
-  if (/^3/.test(stockCode)) {
-    return 1.199;
-  }
-
-  return 1.099;
-}
-
-function isLimitUpByRatio(close: number, prevClose: number, stockCode: string): boolean {
-  if (!(close > 0) || !(prevClose > 0)) {
-    return false;
-  }
-
-  const threshold = getLimitUpThreshold(stockCode);
-
-  return close / prevClose >= threshold - 1e-6;
-}
-
-export function isLimitUp(
-  close: number,
-  prevClose: number,
-  stockCode: string,
-): boolean {
-  return isLimitUpByRatio(close, prevClose, stockCode);
 }
 
 function hasEnoughTradingDays(historyLength: number): boolean {

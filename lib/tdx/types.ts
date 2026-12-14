@@ -56,4 +56,6 @@ export interface TdxScanResult {
   fiveLinesBull: boolean;
   biasRate: number;
   volumeRatio: number;
+  recentLimitUpCount30d?: number;
+  lastLimitUpDate30d?: string;
 }
