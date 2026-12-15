@@ -1,6 +1,9 @@
 name: Market close
 on:
   schedule:
+    # 15:10 CST (07:10 UTC) fast T-1 close freeze for Dragon Head V2 pre-market readiness
+    - cron: '10 7 * * 1-5'
+    # 17:17 CST (09:17 UTC) full daily market close snapshot (market-v2.json + dragon-head-t1.json)
     - cron: '17 9 * * 1-5'
   workflow_dispatch:
 
@@ -9,7 +12,65 @@ permissions:
   contents: read
 
 jobs:
+  collect-dragon-t1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run dragon:collect-t1
+        env:
+          NODE_OPTIONS: --dns-result-order=ipv4first
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dragon-head-t1
+          path: data/dragon-head-t1.json
+          retention-days: 2
+
+  publish-dragon-t1:
+    needs: collect-dragon-t1
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: market-data
+      - uses: actions/download-artifact@v4
+        with:
+          name: dragon-head-t1
+          path: incoming
+      - name: Publish newer Dragon Head T-1 freeze
+        run: |
+          python3 - <<'PY'
+          import base64, gzip, json, pathlib
+          def read(path):
+              return json.loads(gzip.decompress(base64.b64decode(json.loads(path.read_text())['body'])))
+          src = pathlib.Path('incoming/dragon-head-t1.json')
+          dst = pathlib.Path('data/dragon-head-t1.json')
+          incoming = read(src)
+          if dst.exists():
+              current = read(dst)
+              if incoming['asOf'] < current['asOf']:
+                  raise ValueError('Refusing stale Dragon Head T-1 data')
+          dst.parent.mkdir(parents=True, exist_ok=True)
+          src.replace(dst)
+          PY
+          git add data/dragon-head-t1.json
+          if ! git diff --cached --quiet; then
+            git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Refresh verified Dragon Head T-1 freeze"
+            git push origin HEAD:market-data
+          fi
+
   collect:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 9 * * 1-5'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -35,6 +96,7 @@ jobs:
           name: close
           path: data/market-v2.json
           retention-days: 2
+
   publish:
     needs: collect
     if: github.ref == 'refs/heads/main'

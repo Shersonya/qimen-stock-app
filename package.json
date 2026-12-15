@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "market:collect": "QIMEN_COLLECT=1 tsx scripts/collect-market.ts",
+    "dragon:collect-t1": "QIMEN_COLLECT=1 tsx scripts/collect-dragon-head-t1.ts",
     "dev": "next dev",
     "prebuild": "node scripts/generate-deploy-probe.mjs && tsx scripts/generate-reference-boards.ts && tsx scripts/generate-demo-qimen-fixtures.ts",
     "build": "next build",

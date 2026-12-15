@@ -17,6 +17,7 @@ import { mapWithConcurrency } from '@/lib/utils/async';
 import { fetchWithTimeout } from '@/lib/utils/fetch';
 import {
   getShanghaiDateString,
+  normalizeDateString,
   shiftDateString,
   toCompactDateString,
 } from '@/lib/utils/date';
@@ -121,8 +122,11 @@ function normalizeBoolean(value: boolean | undefined, fallback: boolean): boolea
   return typeof value === 'boolean' ? value : fallback;
 }
 
-function getHistoryWindow(lookbackDays: number): { beg: string; end: string } {
-  const end = getShanghaiDateString();
+function getHistoryWindow(
+  lookbackDays: number,
+  endDate?: string,
+): { beg: string; end: string } {
+  const end = normalizeDateString(endDate) ?? getShanghaiDateString();
   const beg = shiftDateString(end, -(lookbackDays + HISTORY_FETCH_BUFFER_DAYS));
 
   return { beg, end };
@@ -185,7 +189,7 @@ function buildCacheKey(request: Required<
     | 'sortBy'
     | 'sortOrder'
   >
->): string {
+> & { endDate?: string }): string {
   return JSON.stringify(request);
 }
 
@@ -405,8 +409,8 @@ async function fetchLimitUpPoolByDate(date: string) {
   return [firstPage.items, ...remainingPages].flat();
 }
 
-async function getRecentTradingDates(lookbackDays: number) {
-  const historyWindow = getHistoryWindow(lookbackDays);
+async function getRecentTradingDates(lookbackDays: number, endDate?: string) {
+  const historyWindow = getHistoryWindow(lookbackDays, endDate);
   const tradingCalendar = await getStockDailyHistory('000001', 'SH', {
     beg: toCompactDateString(historyWindow.beg) ?? undefined,
     end: toCompactDateString(historyWindow.end) ?? undefined,
@@ -414,6 +418,7 @@ async function getRecentTradingDates(lookbackDays: number) {
 
   return tradingCalendar
     .map((item) => item.tradeDate)
+    .filter((tradeDate) => tradeDate <= historyWindow.end)
     .slice(-lookbackDays);
 }
 
@@ -543,6 +548,7 @@ export async function filterLimitUpStocks(
   const sortOrder = normalizeSortOrder(request.sortOrder);
   const page = normalizePage(request.page);
   const pageSize = normalizePageSize(request.pageSize);
+  const endDate = normalizeDateString(request.endDate) ?? undefined;
   const requestKey = buildCacheKey({
     lookbackDays,
     minLimitUpCount,
@@ -551,6 +557,7 @@ export async function filterLimitUpStocks(
     excludeNewStock,
     sortBy,
     sortOrder,
+    ...(endDate ? { endDate } : {}),
   });
 
   const edition=await dailySnapshot();
@@ -560,9 +567,9 @@ export async function filterLimitUpStocks(
     return buildPagedResponse(cached.response, page, pageSize);
   }
 
-  const historyWindow = getHistoryWindow(lookbackDays);
+  const historyWindow = getHistoryWindow(lookbackDays, endDate);
   try {
-    const tradingDates = await getRecentTradingDates(lookbackDays);
+    const tradingDates = await getRecentTradingDates(lookbackDays, endDate);
     const poolsByDate = await mapWithConcurrency(
       tradingDates,
       LIMIT_UP_POOL_CONCURRENCY,

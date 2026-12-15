@@ -1,6 +1,7 @@
 import {
   getDemoDragonHeadCandidatesResponse,
   getDemoDragonHeadMonitorResponse,
+  getDemoDragonHeadV2Snapshot,
   getDemoBacktestResponse,
   getDemoBatchDiagnosisResults,
   getDemoLimitUpResponse,
@@ -16,6 +17,7 @@ import type {
   DragonHeadMonitorRequest,
   DragonHeadMonitorResponse,
 } from '@/lib/contracts/dragon-head';
+import type { DragonHeadV2Snapshot } from '@/lib/contracts/dragon-head-v2';
 import {
   ERROR_CODES,
   getErrorMessage,
@@ -176,4 +178,36 @@ export async function requestDragonHeadCandidates(
 
 export function requestHistory(stockCode:string){
   return postJson<import('@/lib/services/stock-history').StockHistoryPoint[]>('/api/history',{stockCode});
+}
+
+export async function requestDragonHeadV2Snapshot(options?: {
+  mode?: 'auto' | 'live' | 't1';
+  refresh?: boolean;
+}): Promise<DragonHeadV2Snapshot> {
+  const mode = options?.mode ?? 'auto';
+  if (isDemoMode()) {
+    return getDemoDragonHeadV2Snapshot(mode);
+  }
+
+  const params = new URLSearchParams();
+  if (mode !== 'auto') params.set('mode', mode);
+  if (options?.refresh) params.set('refresh', '1');
+  const query = params.toString();
+  const response = await fetch(`/api/dragon-head/v2/snapshot${query ? `?${query}` : ''}`, {
+    method: 'GET',
+    cache: 'no-store',
+  });
+
+  let payload: DragonHeadV2Snapshot | { error: ApiError } | null = null;
+  try {
+    payload = (await response.json()) as DragonHeadV2Snapshot | { error: ApiError };
+  } catch {
+    payload = null;
+  }
+
+  if (!payload || !response.ok || isApiErrorResponse(payload)) {
+    throw payload && isApiErrorResponse(payload) ? payload.error : createFallbackError();
+  }
+
+  return payload;
 }

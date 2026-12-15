@@ -11,8 +11,8 @@ type ApiCase = {
   kind: 'api';
   name: string;
   path: string;
-  method?: 'POST';
-  body: Record<string, unknown> | ((context: SmokeContext) => Record<string, unknown>);
+  method?: 'GET' | 'POST';
+  body?: Record<string, unknown> | ((context: SmokeContext) => Record<string, unknown>);
   summarize?: (payload: unknown) => Record<string, unknown>;
 };
 
@@ -108,6 +108,33 @@ const smokeCases: SmokeCase[] = [
         universeSize: data.universeSize ?? null,
         cacheSource: cache.source ?? null,
         signal: marketSignal.statusLabel ?? null,
+      };
+    },
+  },
+  {
+    kind: 'api',
+    name: 'api:dragon-head:v2:snapshot',
+    path: '/api/dragon-head/v2/snapshot',
+    method: 'GET',
+    summarize: (payload) => {
+      const data = asRecord(payload);
+      const sentiment = asRecord(data.sentiment);
+      const funnel = asRecord(data.funnelStats);
+      const audit = asRecord(data.policyAudit);
+      if (audit.ok !== true) {
+        throw new Error('dragon-head v2 policyAudit failed');
+      }
+      if (!(Number(funnel.flyCount) > 0) || !(Number(funnel.preCount) > 0)) {
+        throw new Error('dragon-head v2 funnel pools are empty');
+      }
+      return {
+        mode: data.snapshotMode ?? null,
+        asOf: data.asOf ?? null,
+        temp: sentiment.temp ?? null,
+        phase: sentiment.phaseCn ?? null,
+        flyCount: funnel.flyCount ?? null,
+        preCount: funnel.preCount ?? null,
+        finalCount: funnel.finalCount ?? null,
       };
     },
   },
@@ -399,15 +426,20 @@ async function runApiCase(
   testCase: ApiCase,
 ): Promise<SmokeResult> {
   const startedAt = Date.now();
+  const method = testCase.method ?? 'POST';
   const body = typeof testCase.body === 'function' ? testCase.body(context) : testCase.body;
 
   try {
     const response = await fetchWithTimeout(`${baseUrl}${testCase.path}`, {
-      method: testCase.method ?? 'POST',
-      headers: {
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify(body),
+      method,
+      ...(method === 'POST'
+        ? {
+            headers: {
+              'content-type': 'application/json',
+            },
+            body: JSON.stringify(body ?? {}),
+          }
+        : {}),
     });
     const payload = (await response.json()) as Record<string, unknown>;
     const details = testCase.summarize ? testCase.summarize(payload) : undefined;

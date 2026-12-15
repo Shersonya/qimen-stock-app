@@ -76,6 +76,7 @@ export type LimitUpFilterRequest = {
   sortOrder?: 'asc' | 'desc';
   page?: number;
   pageSize?: number;
+  endDate?: string;
 };
 
 export type LimitUpFilterResponse = {

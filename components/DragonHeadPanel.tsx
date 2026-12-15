@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { DragonHeadV2View } from '@/components/dragon-head-v2/DragonHeadV2View';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { EstimatedProgressNotice } from '@/components/EstimatedProgressNotice';
 import { requestDragonHeadSnapshot } from '@/lib/client-api';
@@ -18,7 +19,7 @@ import type { ApiError } from '@/lib/contracts/qimen';
 import { getSupportedMarketFromStockCode } from '@/lib/markets';
 import { toApiError } from '@/lib/utils/api-error';
 
-type DragonHeadViewMode = 'v1Preview' | 'legacyRules';
+type DragonHeadViewMode = 'nativeV2' | 'v1Preview' | 'legacyRules';
 
 type DragonLabBridgeStockPayload = {
   stockCode?: unknown;
@@ -240,7 +241,7 @@ export function DragonHeadPanel({
   const panelRef = useRef<HTMLElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [viewMode, setViewMode] = useState<DragonHeadViewMode>(
-    mockMode ? 'legacyRules' : 'v1Preview',
+    mockMode ? 'legacyRules' : 'nativeV2',
   );
   const [iframeHeight, setIframeHeight] = useState<number>(DEFAULT_IFRAME_HEIGHT);
   const [bridgeFeedback, setBridgeFeedback] = useState<string | null>(null);
@@ -391,23 +392,29 @@ export function DragonHeadPanel({
         <div>
           <p className="mystic-section-label">龙头博弈</p>
           <h3 className="mt-2 text-2xl font-semibold text-[var(--text-primary)]">
-            {viewMode === 'v1Preview'
-              ? '龙头量化 V1 实时看板（阶段 B 预览版）'
-              : '主线/情绪监测与候选强度'}
+            {viewMode === 'nativeV2'
+              ? '龙头博弈原生融合版（盘前 / 盘后复盘）'
+              : viewMode === 'v1Preview'
+                ? '龙头量化 V1 实时看板（阶段 B 预览版）'
+                : '主线/情绪监测与候选强度'}
           </h3>
           <p className="mt-3 max-w-3xl text-sm text-[var(--text-secondary)]">
-            {viewMode === 'v1Preview'
-              ? '内置全局 Bv2 情绪温度、五级递进漏斗（①飞龙潜渊 → ⑤飞龙在天）与消息评级，并支持一键跳转奇门深度诊断或加入奇门股票池。'
-              : '固定流程为主线切换监测、强度评分、动态仓位建议，再把可执行候选加入股票池交给奇门继续复核。'}
+            {viewMode === 'nativeV2'
+              ? '原生移植 V1 量化内核（Bv2 情绪温度、①飞龙潜渊 → ⑤飞龙在天五级漏斗、☆消息评级与 6 年纪律台账），服务端统一实时聚合 + 15:05 全站共享 T-1 收盘定格，双主题手机自适应并一键打通奇门诊断与股票池。'
+              : viewMode === 'v1Preview'
+                ? '内置全局 Bv2 情绪温度、五级递进漏斗（①飞龙潜渊 → ⑤飞龙在天）与消息评级，并支持一键跳转奇门深度诊断或加入奇门股票池。'
+                : '固定流程为主线切换监测、强度评分、动态仓位建议，再把可执行候选加入股票池交给奇门继续复核。'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <span className="mystic-chip">
-            {viewMode === 'v1Preview'
-              ? '阶段 B 实时预览'
-              : demoMode
-                ? '演示数据'
-                : '实时数据按需检查'}
+            {viewMode === 'nativeV2'
+              ? '阶段 A 原生融合'
+              : viewMode === 'v1Preview'
+                ? '阶段 B 独立原版'
+                : demoMode
+                  ? '演示数据'
+                  : '实时数据按需检查'}
           </span>
           <span className="mystic-chip">
             {activePoolName ? `当前池 ${activePoolName}` : '首次加入将自动建池'}
@@ -415,8 +422,17 @@ export function DragonHeadPanel({
         </div>
       </div>
 
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-[1.15rem] border border-white/10 bg-white/5 p-2">
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-[1.15rem] border border-[var(--stroke)] bg-[var(--lift)] p-2">
         <div className="flex flex-wrap gap-2" role="group" aria-label="龙头博弈视图切换">
+          <button
+            aria-pressed={viewMode === 'nativeV2'}
+            className={`workbench-tab px-4 py-2 text-sm ${viewMode === 'nativeV2' ? 'is-active' : ''}`}
+            data-testid="dragon-head-view-native"
+            onClick={() => setViewMode('nativeV2')}
+            type="button"
+          >
+            原生融合版（推荐）
+          </button>
           <button
             aria-pressed={viewMode === 'v1Preview'}
             className={`workbench-tab px-4 py-2 text-sm ${viewMode === 'v1Preview' ? 'is-active' : ''}`}
@@ -424,7 +440,7 @@ export function DragonHeadPanel({
             onClick={() => setViewMode('v1Preview')}
             type="button"
           >
-            龙头量化 V1 实时看板（阶段 B 预览版）
+            V1 原版独立看板（阶段 B）
           </button>
           <button
             aria-pressed={viewMode === 'legacyRules'}
@@ -433,7 +449,7 @@ export function DragonHeadPanel({
             onClick={() => setViewMode('legacyRules')}
             type="button"
           >
-            原奇门规则面板
+            旧奇门规则面板
           </button>
         </div>
         {viewMode === 'v1Preview' ? (
@@ -449,7 +465,13 @@ export function DragonHeadPanel({
         ) : null}
       </div>
 
-      {viewMode === 'v1Preview' ? (
+      {viewMode === 'nativeV2' ? (
+        <DragonHeadV2View
+          onAddAllStocks={(items) => onAddAllStocks?.(items)}
+          onAddStock={(item) => onAddStock?.(item)}
+          poolCodeSet={poolCodeSet}
+        />
+      ) : viewMode === 'v1Preview' ? (
         <div className="mt-5 space-y-4" data-testid="dragon-head-v1-preview">
           <div className="grid gap-3 lg:grid-cols-2">
             <div

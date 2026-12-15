@@ -1,0 +1,1780 @@
+import type {
+  DailyFeatureMetrics,
+  DragonHeadV2Snapshot,
+  DragonHeadV2SnapshotMode,
+  LimitPoolEntry,
+  MarketIndexQuote,
+  NewsDirectionCandidate,
+  NewsDirectionSectorFlow,
+  NewsItem,
+  NewsSourceStatus,
+  PersistedT1FreezePacket,
+  RawMarketQuote,
+} from '@/lib/contracts/dragon-head-v2';
+import {
+  BACKTEST_REFERENCE,
+  auditPolicy,
+  buildAuctionPool,
+  buildFinalPool,
+  buildIntradayPool,
+  buildSignalAndPrePools,
+  calcBv2Sentiment,
+  calcDailyFeatures,
+  calcYesterdayLimitUpPremium,
+  dtPrice,
+  excludeReason,
+  purgeMarketPools,
+  ztPrice,
+  type AuctionSnapInput,
+  type PurgedMarketPools,
+} from '@/lib/dragon-head-v2/core';
+import {
+  NEWS_DIRECTIONS,
+  buildNewsItem,
+  rateNewsDirections,
+} from '@/lib/dragon-head-v2/news';
+import { getSharedT1Freeze, type LoadedT1Freeze } from '@/lib/services/dragon-head-v2-t1';
+import type { StockHistoryPoint } from '@/lib/services/stock-history';
+import { mapWithConcurrency } from '@/lib/utils/async';
+import { getShanghaiDateString, shiftDateString } from '@/lib/utils/date';
+import { fetchWithTimeout } from '@/lib/utils/fetch';
+
+const EM_UT = 'c92c50e6b0fab2c17cd5e276e9a79c42';
+const EM_POOL_UT = '7eea3edcaed734bea9cbfc24409ed989';
+const CLIST_PARTS = ['m:1+t:2,m:0+t:6', 'm:1+t:23', 'm:0+t:80'] as const;
+const CLIST_FIELDS = 'f2,f3,f5,f6,f8,f10,f12,f14,f15,f16,f17,f18,f21,f62,f100,f103';
+
+const SNAPSHOT_CACHE_TTL_MS = 45_000;
+const AUX_CACHE_TTL_MS = 180_000;
+const LIVE_MIN_ACTIVE_STOCKS = 100;
+const LIVE_DAILY_FEAT_MAX_FETCH = 42;
+const LIVE_DAILY_FEAT_BUDGET_MS = 3_500;
+
+const CN_INDEX_DEFS = [
+  { code: 'sh000001', name: '上证指数' },
+  { code: 'sz399001', name: '深证成指' },
+  { code: 'sz399006', name: '创业板指' },
+] as const;
+
+const US_INDEX_DEFS = [
+  { code: 'usIXIC', name: '纳指' },
+  { code: 'usINX', name: '标普500' },
+  { code: 'usDJI', name: '道指' },
+] as const;
+
+const REQUEST_HEADERS = {
+  accept: 'application/json,text/plain,*/*',
+  'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
+  'user-agent':
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+};
+
+type CachedValue<T> = {
+  expiresAt: number;
+  value: T;
+};
+
+type AuxMarketData = {
+  indices: MarketIndexQuote[];
+  usQuotesByCode: Record<string, { pct: number | null; name?: string }>;
+  quoteDateCn: string | null;
+  quoteDateUs: string | null;
+  sectorFlowsByKey: Record<string, NewsDirectionSectorFlow>;
+  news: NewsItem[];
+  newsSources: NewsSourceStatus[];
+  indicesStatus: { ok: boolean; source: string; count: number; error?: string };
+  sectorFlowStatus: { ok: boolean; source: string; count: number; error?: string };
+  updatedAt: string;
+};
+
+const snapshotCache = new Map<string, CachedValue<DragonHeadV2Snapshot>>();
+const inflightSnapshot = new Map<string, Promise<DragonHeadV2Snapshot>>();
+let auxCache: CachedValue<AuxMarketData> | null = null;
+let inflightAux: Promise<AuxMarketData> | null = null;
+
+let dailyFeatCacheDate = '';
+const dailyFeatCache = new Map<string, DailyFeatureMetrics>();
+
+let auctionFreezeDate = '';
+const auctionFreezeMap = new Map<string, AuctionSnapInput>();
+
+export function resetDragonHeadV2ProviderStateForTests() {
+  snapshotCache.clear();
+  inflightSnapshot.clear();
+  auxCache = null;
+  inflightAux = null;
+  dailyFeatCacheDate = '';
+  dailyFeatCache.clear();
+  auctionFreezeDate = '';
+  auctionFreezeMap.clear();
+}
+
+export function getShanghaiClock(now = new Date()): {
+  date: string;
+  compactDate: string;
+  hhmm: number;
+  timeText: string;
+  weekday: number; // 0=Sun..6=Sat
+} {
+  const date = getShanghaiDateString(now);
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Shanghai',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    weekday: 'short',
+    hour12: false,
+  }).formatToParts(now);
+
+  const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? '0');
+  const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
+  const second = parts.find((p) => p.type === 'second')?.value ?? '00';
+  const weekdayStr = parts.find((p) => p.type === 'weekday')?.value ?? 'Mon';
+  const weekdayMap: Record<string, number> = {
+    Sun: 0,
+    Mon: 1,
+    Tue: 2,
+    Wed: 3,
+    Thu: 4,
+    Fri: 5,
+    Sat: 6,
+  };
+
+  return {
+    date,
+    compactDate: date.replaceAll('-', ''),
+    hhmm: hour * 100 + minute,
+    timeText: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:${second}`,
+    weekday: weekdayMap[weekdayStr] ?? 1,
+  };
+}
+
+function toFiniteNumber(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed || trimmed === '-') return null;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function parseEastMoneyClistRow(raw: Record<string, unknown>): RawMarketQuote | null {
+  const code = String(raw.f12 ?? '').trim();
+  const name = String(raw.f14 ?? '').trim();
+  if (!/^\d{6}$/.test(code) || !name) return null;
+
+  const price = toFiniteNumber(raw.f2) ?? 0;
+  const pct = toFiniteNumber(raw.f3) ?? 0;
+  const vol = toFiniteNumber(raw.f5) ?? 0;
+  const amt = toFiniteNumber(raw.f6) ?? 0;
+  const turnoverRate = toFiniteNumber(raw.f8) ?? 0;
+  const volumeRatio = toFiniteNumber(raw.f10) ?? 0;
+  const high = toFiniteNumber(raw.f15) ?? 0;
+  const low = toFiniteNumber(raw.f16) ?? 0;
+  const open = toFiniteNumber(raw.f17) ?? 0;
+  const prevClose = toFiniteNumber(raw.f18) ?? 0;
+  const mvYuan = toFiniteNumber(raw.f21) ?? 0;
+  const mainNetInYuan = toFiniteNumber(raw.f62);
+  const industryRaw = typeof raw.f100 === 'string' ? raw.f100.trim() : '';
+  const conceptsRaw = typeof raw.f103 === 'string' ? raw.f103.trim() : '';
+
+  return {
+    code,
+    name,
+    price,
+    pct,
+    prevClose,
+    open,
+    high,
+    low,
+    vol,
+    amt,
+    turnoverRate,
+    volumeRatio,
+    mvYi: mvYuan > 0 ? mvYuan / 1e8 : 0,
+    mainNetInYi: mainNetInYuan != null ? mainNetInYuan / 1e8 : null,
+    industry: industryRaw && industryRaw !== '-' ? industryRaw : '',
+    concepts: conceptsRaw && conceptsRaw !== '-' ? conceptsRaw : '',
+  };
+}
+
+async function fetchClistFromHost(host: string): Promise<RawMarketQuote[]> {
+  const results = await Promise.all(
+    CLIST_PARTS.map(async (fsParam) => {
+      const url =
+        `https://${host}/api/qt/clist/get?fs=${encodeURIComponent(fsParam)}` +
+        `&fltt=2&invt=2&fields=${CLIST_FIELDS}&fid=f12&po=1&pn=1&pz=6000&np=1&ut=${EM_UT}`;
+      const response = await fetchWithTimeout(
+        url,
+        {
+          cache: 'no-store',
+          headers: { ...REQUEST_HEADERS, referer: 'https://quote.eastmoney.com/' },
+        },
+        7_500,
+      );
+      if (!response.ok) {
+        throw new Error(`http_${response.status}`);
+      }
+      const payload = (await response.json()) as {
+        rc?: number;
+        data?: { diff?: Array<Record<string, unknown>> };
+      };
+      if (!payload || payload.rc !== 0 || !Array.isArray(payload.data?.diff)) {
+        throw new Error(`rc_${payload?.rc ?? 'unknown'}`);
+      }
+      return payload.data.diff;
+    }),
+  );
+
+  const seen = new Set<string>();
+  const quotes: RawMarketQuote[] = [];
+  for (const batch of results) {
+    for (const row of batch) {
+      const parsed = parseEastMoneyClistRow(row);
+      if (!parsed || seen.has(parsed.code)) continue;
+      seen.add(parsed.code);
+      quotes.push(parsed);
+    }
+  }
+  return quotes;
+}
+
+export async function fetchAllAShareQuotes(): Promise<{
+  ok: boolean;
+  source: string;
+  quotes: RawMarketQuote[];
+  error?: string;
+}> {
+  const hosts = ['push2dycalc.eastmoney.com', 'push2.eastmoney.com'];
+  let lastError = 'unknown';
+
+  for (const host of hosts) {
+    try {
+      const quotes = await fetchClistFromHost(host);
+      if (quotes.length >= 2000) {
+        return { ok: true, source: host, quotes };
+      }
+      lastError = `${host}:too_few_rows_${quotes.length}`;
+    } catch (error) {
+      lastError = `${host}:${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+
+  return { ok: false, source: 'unavailable', quotes: [], error: lastError };
+}
+
+type EastMoneyTopicPoolPayload = {
+  rc?: number;
+  data?: {
+    qdate?: number | string;
+    tc?: number;
+    pool?: Array<Record<string, unknown>>;
+  };
+};
+
+function parseLimitPoolItems(
+  rows: Array<Record<string, unknown>> | undefined,
+): Record<string, LimitPoolEntry> {
+  const out: Record<string, LimitPoolEntry> = {};
+  for (const raw of rows ?? []) {
+    const code = String(raw.c ?? '').trim();
+    if (!/^\d{6}$/.test(code)) continue;
+    out[code] = {
+      code,
+      name: String(raw.n ?? '').trim(),
+      lbc: Math.max(0, Math.floor(toFiniteNumber(raw.lbc) ?? 0)),
+      fbt: Math.max(0, Math.floor(toFiniteNumber(raw.fbt) ?? 0)),
+      zbc: Math.max(0, Math.floor(toFiniteNumber(raw.zbc) ?? 0)),
+      fund: toFiniteNumber(raw.fund) ?? 0,
+      ltsz: toFiniteNumber(raw.ltsz) ?? 0,
+      hybk: String(raw.hybk ?? '').trim(),
+      zdp: toFiniteNumber(raw.zdp) ?? 0,
+    };
+  }
+  return out;
+}
+
+async function fetchTopicPool(
+  endpoint: 'getTopicZTPool' | 'getTopicZBPool' | 'getTopicDTPool',
+  compactDate: string,
+): Promise<{ qdate: string; entries: Record<string, LimitPoolEntry> }> {
+  const sort = endpoint === 'getTopicDTPool' ? 'fund:asc' : 'fbt:asc';
+  const url =
+    `https://push2ex.eastmoney.com/${endpoint}?ut=${EM_POOL_UT}` +
+    `&dpt=wz.ztzt&Pageindex=0&Pagesize=500&sort=${encodeURIComponent(sort)}&date=${compactDate}`;
+  const response = await fetchWithTimeout(
+    url,
+    {
+      cache: 'no-store',
+      headers: { ...REQUEST_HEADERS, referer: 'https://quote.eastmoney.com/' },
+    },
+    6_000,
+  );
+  if (!response.ok) {
+    throw new Error(`http_${response.status}`);
+  }
+  const payload = (await response.json()) as EastMoneyTopicPoolPayload;
+  if (!payload || payload.rc !== 0) {
+    throw new Error(`rc_${payload?.rc ?? 'unknown'}`);
+  }
+  const qdate = payload.data?.qdate ? String(payload.data.qdate) : compactDate;
+  return {
+    qdate,
+    entries: parseLimitPoolItems(payload.data?.pool),
+  };
+}
+
+function compactToDashed(compact: string): string {
+  if (/^\d{8}$/.test(compact)) {
+    return `${compact.slice(0, 4)}-${compact.slice(4, 6)}-${compact.slice(6, 8)}`;
+  }
+  return compact;
+}
+
+export async function fetchEastMoneyLimitPools(targetDate: string): Promise<{
+  ok: boolean;
+  source: string;
+  pools: PurgedMarketPools | null;
+  error?: string;
+}> {
+  try {
+    let resolvedDate = targetDate;
+    let ztRes = await fetchTopicPool('getTopicZTPool', targetDate.replaceAll('-', ''));
+
+    // 非交易日或刚开盘涨停池为空时，向前回溯最近 7 天找到最近交易日涨停池
+    if (Object.keys(ztRes.entries).length === 0) {
+      for (let back = 1; back <= 7; back += 1) {
+        const candidateDate = shiftDateString(targetDate, -back);
+        const probe = await fetchTopicPool('getTopicZTPool', candidateDate.replaceAll('-', ''));
+        if (Object.keys(probe.entries).length > 0) {
+          ztRes = probe;
+          resolvedDate = compactToDashed(probe.qdate);
+          break;
+        }
+      }
+    } else {
+      resolvedDate = compactToDashed(ztRes.qdate);
+    }
+
+    if (Object.keys(ztRes.entries).length === 0) {
+      return {
+        ok: false,
+        source: 'push2ex.eastmoney.com',
+        pools: null,
+        error: 'empty_zt_pool',
+      };
+    }
+
+    const compactResolved = resolvedDate.replaceAll('-', '');
+    const [zbResult, dtResult] = await Promise.allSettled([
+      fetchTopicPool('getTopicZBPool', compactResolved),
+      fetchTopicPool('getTopicDTPool', compactResolved),
+    ]);
+
+    // 查找上一交易日涨停池，计算真实首板晋级率 promo 与昨涨停今溢价 prem
+    let prevDate = '';
+    let prevEntries: Record<string, LimitPoolEntry> = {};
+    for (let back = 1; back <= 7; back += 1) {
+      const candidate = shiftDateString(resolvedDate, -back);
+      try {
+        const probe = await fetchTopicPool('getTopicZTPool', candidate.replaceAll('-', ''));
+        if (Object.keys(probe.entries).length > 0) {
+          prevDate = compactToDashed(probe.qdate);
+          prevEntries = probe.entries;
+          break;
+        }
+      } catch {
+        // Keep walking back on transient failure.
+      }
+    }
+
+    const pools = purgeMarketPools({
+      date: resolvedDate,
+      prevDate,
+      pool: ztRes.entries,
+      zbBy: zbResult.status === 'fulfilled' ? zbResult.value.entries : {},
+      dtBy: dtResult.status === 'fulfilled' ? dtResult.value.entries : {},
+      prev: prevEntries,
+    });
+
+    return {
+      ok: true,
+      source: 'push2ex.eastmoney.com',
+      pools,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      source: 'push2ex.eastmoney.com',
+      pools: null,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+export function estimateLimitPoolsFromQuotes(
+  quotes: RawMarketQuote[],
+  date: string,
+): PurgedMarketPools {
+  const pool: Record<string, LimitPoolEntry> = {};
+  const zbBy: Record<string, LimitPoolEntry> = {};
+  const dtBy: Record<string, LimitPoolEntry> = {};
+
+  for (const q of quotes) {
+    if (excludeReason(q.code, q.name) || !(q.prevClose > 0) || !(q.price > 0) || !(q.amt > 0)) {
+      continue;
+    }
+    const zt = ztPrice(q.prevClose, q.code);
+    const dt = dtPrice(q.prevClose, q.code);
+    if (q.price >= zt - 0.015) {
+      pool[q.code] = {
+        code: q.code,
+        name: q.name,
+        lbc: 1,
+        fbt: 0,
+        zbc: 0,
+        fund: 0,
+        ltsz: q.mvYi * 1e8,
+        hybk: q.industry,
+        zdp: q.pct,
+      };
+    } else if (q.high > 0 && q.high >= zt - 0.015) {
+      zbBy[q.code] = {
+        code: q.code,
+        name: q.name,
+        lbc: 0,
+        fbt: 0,
+        zbc: 1,
+        fund: 0,
+        ltsz: q.mvYi * 1e8,
+        hybk: q.industry,
+        zdp: q.pct,
+      };
+    } else if (q.price <= dt + 0.015) {
+      dtBy[q.code] = {
+        code: q.code,
+        name: q.name,
+        lbc: 0,
+        fbt: 0,
+        zbc: 0,
+        fund: 0,
+        ltsz: q.mvYi * 1e8,
+        hybk: q.industry,
+        zdp: q.pct,
+      };
+    }
+  }
+
+  return purgeMarketPools({
+    date,
+    prevDate: '',
+    pool,
+    zbBy,
+    dtBy,
+    prev: {},
+  });
+}
+
+function decodeGbkBuffer(buffer: ArrayBuffer): string {
+  try {
+    return new TextDecoder('gbk').decode(buffer);
+  } catch {
+    return new TextDecoder('utf-8').decode(buffer);
+  }
+}
+
+export async function fetchTencentIndicesAndUs(): Promise<{
+  ok: boolean;
+  indices: MarketIndexQuote[];
+  usQuotesByCode: Record<string, { pct: number | null; name?: string }>;
+  quoteDateCn: string | null;
+  quoteDateUs: string | null;
+  error?: string;
+}> {
+  const usDirCodes = Array.from(
+    new Set(NEWS_DIRECTIONS.flatMap((dir) => dir.us.map((u) => u.c))),
+  );
+  const allCodes = [
+    ...CN_INDEX_DEFS.map((i) => i.code),
+    ...US_INDEX_DEFS.map((i) => i.code),
+    ...usDirCodes,
+  ];
+
+  try {
+    const response = await fetchWithTimeout(
+      `https://qt.gtimg.cn/q=${allCodes.join(',')}`,
+      { cache: 'no-store', headers: REQUEST_HEADERS },
+      5_500,
+    );
+    if (!response.ok) {
+      throw new Error(`http_${response.status}`);
+    }
+    const text = decodeGbkBuffer(await response.arrayBuffer());
+    const parsedMap = new Map<
+      string,
+      { name: string; price: number | null; prevClose: number | null; pct: number | null; date: string | null }
+    >();
+
+    let quoteDateCn: string | null = null;
+    let quoteDateUs: string | null = null;
+
+    const lineRegex = /v_([a-zA-Z0-9_]+)="([^"]*)"/g;
+    let match: RegExpExecArray | null = lineRegex.exec(text);
+    while (match) {
+      const key = match[1]!;
+      const parts = match[2]!.split('~');
+      if (parts.length >= 6) {
+        const price = toFiniteNumber(parts[3]);
+        const prevClose = toFiniteNumber(parts[4]);
+        const pct =
+          price != null && prevClose != null && prevClose > 0
+            ? Math.round(((price - prevClose) / prevClose) * 10000) / 100
+            : null;
+        const rawTs = parts[30] ?? '';
+        const digits8 = rawTs.replace(/\D/g, '').slice(0, 8);
+        const dateStr = /^\d{8}$/.test(digits8) ? compactToDashed(digits8) : null;
+        if (dateStr) {
+          if (key.startsWith('us')) {
+            if (!quoteDateUs || dateStr > quoteDateUs) quoteDateUs = dateStr;
+          } else if (!quoteDateCn || dateStr > quoteDateCn) {
+            quoteDateCn = dateStr;
+          }
+        }
+        parsedMap.set(key, {
+          name: parts[1] || key,
+          price,
+          prevClose,
+          pct,
+          date: dateStr,
+        });
+      }
+      match = lineRegex.exec(text);
+    }
+
+    const indices: MarketIndexQuote[] = [
+      ...CN_INDEX_DEFS.map((def): MarketIndexQuote => {
+        const hit = parsedMap.get(def.code);
+        return {
+          code: def.code,
+          name: def.name,
+          group: 'cn',
+          price: hit?.price ?? null,
+          prevClose: hit?.prevClose ?? null,
+          changePct: hit?.pct ?? null,
+          tradeDate: hit?.date ?? null,
+        };
+      }),
+      ...US_INDEX_DEFS.map((def): MarketIndexQuote => {
+        const hit = parsedMap.get(def.code);
+        return {
+          code: def.code,
+          name: def.name,
+          group: 'us',
+          price: hit?.price ?? null,
+          prevClose: hit?.prevClose ?? null,
+          changePct: hit?.pct ?? null,
+          tradeDate: hit?.date ?? null,
+        };
+      }),
+    ];
+
+    const usQuotesByCode: Record<string, { pct: number | null; name?: string }> = {};
+    for (const code of usDirCodes) {
+      const hit = parsedMap.get(code);
+      if (hit) {
+        usQuotesByCode[code] = { pct: hit.pct, name: hit.name };
+      }
+    }
+
+    return {
+      ok: parsedMap.size > 0,
+      indices,
+      usQuotesByCode,
+      quoteDateCn,
+      quoteDateUs,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      indices: [
+        ...CN_INDEX_DEFS.map((d) => ({
+          code: d.code,
+          name: d.name,
+          group: 'cn' as const,
+          price: null,
+          prevClose: null,
+          changePct: null,
+          tradeDate: null,
+        })),
+        ...US_INDEX_DEFS.map((d) => ({
+          code: d.code,
+          name: d.name,
+          group: 'us' as const,
+          price: null,
+          prevClose: null,
+          changePct: null,
+          tradeDate: null,
+        })),
+      ],
+      usQuotesByCode: {},
+      quoteDateCn: null,
+      quoteDateUs: null,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+export async function fetchEastMoneySectorFlows(): Promise<{
+  ok: boolean;
+  flows: Record<string, NewsDirectionSectorFlow>;
+  error?: string;
+}> {
+  const mappings: Array<{ secid: string; key: string }> = [];
+  for (const dir of NEWS_DIRECTIONS) {
+    if (dir.bk) mappings.push({ secid: `90.${dir.bk}`, key: dir.key });
+    for (const bk2 of dir.bk2) {
+      if (bk2) mappings.push({ secid: `90.${bk2}`, key: dir.key });
+    }
+  }
+  const uniqueSecids = Array.from(new Set(mappings.map((m) => m.secid)));
+
+  try {
+    const url =
+      `https://push2dycalc.eastmoney.com/api/qt/ulist.np/get?secids=${encodeURIComponent(uniqueSecids.join(','))}` +
+      `&fltt=2&invt=2&fields=f12,f14,f3,f62,f184,f104,f105&ut=${EM_UT}`;
+    const response = await fetchWithTimeout(
+      url,
+      {
+        cache: 'no-store',
+        headers: { ...REQUEST_HEADERS, referer: 'https://quote.eastmoney.com/' },
+      },
+      5_500,
+    );
+    if (!response.ok) throw new Error(`http_${response.status}`);
+    const payload = (await response.json()) as {
+      rc?: number;
+      data?: { diff?: Array<Record<string, unknown>> };
+    };
+    if (!payload || payload.rc !== 0 || !Array.isArray(payload.data?.diff)) {
+      throw new Error(`rc_${payload?.rc ?? 'unknown'}`);
+    }
+
+    const byCode = new Map<string, Record<string, unknown>>();
+    for (const row of payload.data.diff) {
+      const code = String(row.f12 ?? '').toUpperCase();
+      if (code) byCode.set(code, row);
+    }
+
+    const agg: Record<
+      string,
+      {
+        code: string;
+        name: string;
+        flow: number;
+        ratioSum: number;
+        ratioN: number;
+        up: number;
+        down: number;
+        pctSum: number;
+        pctN: number;
+      }
+    > = {};
+
+    for (const { secid, key } of mappings) {
+      const bare = secid.split('.').pop()?.toUpperCase() ?? '';
+      const q = byCode.get(bare);
+      if (!q) continue;
+      const bucket = (agg[key] ??= {
+        code: String(q.f12 ?? bare),
+        name: String(q.f14 ?? ''),
+        flow: 0,
+        ratioSum: 0,
+        ratioN: 0,
+        up: 0,
+        down: 0,
+        pctSum: 0,
+        pctN: 0,
+      });
+      const f62 = toFiniteNumber(q.f62);
+      const f184 = toFiniteNumber(q.f184);
+      const f104 = toFiniteNumber(q.f104);
+      const f105 = toFiniteNumber(q.f105);
+      const f3 = toFiniteNumber(q.f3);
+      if (f62 != null) bucket.flow += f62;
+      if (f184 != null) {
+        bucket.ratioSum += f184;
+        bucket.ratioN += 1;
+      }
+      if (f104 != null) bucket.up += f104;
+      if (f105 != null) bucket.down += f105;
+      if (f3 != null) {
+        bucket.pctSum += f3;
+        bucket.pctN += 1;
+      }
+    }
+
+    const flows: Record<string, NewsDirectionSectorFlow> = {};
+    for (const [key, b] of Object.entries(agg)) {
+      const ratio = b.ratioN > 0 ? b.ratioSum / b.ratioN : null;
+      const pct = b.pctN > 0 ? b.pctSum / b.pctN : null;
+      const clampedRatio = ratio == null ? 0 : Math.max(-8, Math.min(8, ratio));
+      const breadth = b.up + b.down > 0 ? (b.up / (b.up + b.down) - 0.5) * 10 : 0;
+      flows[key] = {
+        src: 'flow',
+        code: b.code,
+        name: b.name,
+        flowYuan: Math.round(b.flow),
+        ratioPct: ratio == null ? null : Math.round(ratio * 100) / 100,
+        pct: pct == null ? null : Math.round(pct * 100) / 100,
+        up: b.up,
+        down: b.down,
+        score: Math.round((clampedRatio * 2.6 + breadth) * 100) / 100,
+      };
+    }
+
+    return { ok: Object.keys(flows).length > 0, flows };
+  } catch (error) {
+    return {
+      ok: false,
+      flows: {},
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+export async function fetchMultiSourceNews(todayDate: string): Promise<{
+  news: NewsItem[];
+  sources: NewsSourceStatus[];
+}> {
+  const sourceTasks: Array<{
+    id: string;
+    name: string;
+    weight: number;
+    run: () => Promise<Array<{ title: string; digest: string; date: string; time: string; url: string }>>;
+  }> = [
+    {
+      id: 'sina724',
+      name: '新浪7×24',
+      weight: 6,
+      run: async () => {
+        const res = await fetchWithTimeout(
+          'https://zhibo.sina.com.cn/api/zhibo/feed?page=1&page_size=50&zhibo_id=152&tag_id=0&dire=f&dpc=1',
+          { cache: 'no-store', headers: REQUEST_HEADERS },
+          5_000,
+        );
+        if (!res.ok) throw new Error(`http_${res.status}`);
+        const json = (await res.json()) as {
+          result?: { data?: { feed?: { list?: Array<Record<string, unknown>> } } };
+        };
+        const list = json.result?.data?.feed?.list ?? [];
+        return list.map((item) => {
+          const text = String(item.rich_text ?? '').replace(/<[^>]+>/g, '').trim();
+          const ct = String(item.create_time ?? '');
+          return {
+            title: text.slice(0, 160),
+            digest: '',
+            date: ct.slice(0, 10) || todayDate,
+            time: ct.slice(11, 16) || '',
+            url: String(item.docurl ?? ''),
+          };
+        });
+      },
+    },
+    {
+      id: 'sinaroll',
+      name: '新浪滚动',
+      weight: 5,
+      run: async () => {
+        const res = await fetchWithTimeout(
+          'https://feed.mix.sina.com.cn/api/roll/get?pageid=155&lid=1686&num=40&page=1',
+          { cache: 'no-store', headers: REQUEST_HEADERS },
+          5_000,
+        );
+        if (!res.ok) throw new Error(`http_${res.status}`);
+        const json = (await res.json()) as {
+          result?: { data?: Array<Record<string, unknown>> };
+        };
+        const list = json.result?.data ?? [];
+        return list.map((item) => {
+          const ctimeSec = Number(item.ctime ?? 0);
+          const d = Number.isFinite(ctimeSec) && ctimeSec > 0 ? new Date(ctimeSec * 1000) : null;
+          const date = d ? getShanghaiDateString(d) : todayDate;
+          const time = d
+            ? new Intl.DateTimeFormat('en-GB', {
+                timeZone: 'Asia/Shanghai',
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: false,
+              }).format(d)
+            : '';
+          return {
+            title: String(item.title ?? '').trim(),
+            digest: String(item.summary ?? '').trim(),
+            date,
+            time,
+            url: String(item.url ?? ''),
+          };
+        });
+      },
+    },
+    {
+      id: 'cctv',
+      name: '央视要闻',
+      weight: 10,
+      run: async () => {
+        const res = await fetchWithTimeout(
+          `https://news.cctv.com/2019/07/gaiban/cmsdatainterface/page/china_1.jsonp?_=${Date.now()}`,
+          { cache: 'no-store', headers: REQUEST_HEADERS },
+          5_000,
+        );
+        if (!res.ok) throw new Error(`http_${res.status}`);
+        const raw = (await res.text()).trim();
+        const match = raw.match(/^china\(([\s\S]*)\);?$/);
+        if (!match) throw new Error('invalid_jsonp');
+        const json = JSON.parse(match[1]!) as {
+          data?: { list?: Array<Record<string, unknown>> };
+        };
+        const list = json.data?.list ?? [];
+        return list.map((item) => {
+          const fd = String(item.focus_date ?? '');
+          return {
+            title: String(item.title ?? '').trim(),
+            digest: String(item.brief ?? '').trim(),
+            date: fd.slice(0, 10) || todayDate,
+            time: fd.slice(11, 16) || '',
+            url: String(item.url ?? ''),
+          };
+        });
+      },
+    },
+    {
+      id: 'em102',
+      name: '东财快讯',
+      weight: 7,
+      run: async () => {
+        const res = await fetchWithTimeout(
+          'https://newsapi.eastmoney.com/kuaixun/v1/getlist_102_ajaxResult_50_1_.html',
+          { cache: 'no-store', headers: REQUEST_HEADERS },
+          4_000,
+        );
+        if (!res.ok) throw new Error(`http_${res.status}`);
+        const raw = (await res.text()).trim();
+        const match = raw.match(/ajaxResult\s*=\s*([\s\S]+?);?$/);
+        if (!match) throw new Error('invalid_var');
+        const json = JSON.parse(match[1]!) as {
+          LivesList?: Array<Record<string, unknown>>;
+        };
+        return (json.LivesList ?? []).map((item) => {
+          const st = String(item.showtime ?? '');
+          return {
+            title: String(item.title ?? '').trim(),
+            digest: String(item.digest ?? '').replace(/^【[^】]*】/, '').trim(),
+            date: st.slice(0, 10) || todayDate,
+            time: st.slice(11, 16) || '',
+            url: String(item.url_w ?? item.url_m ?? ''),
+          };
+        });
+      },
+    },
+  ];
+
+  const settled = await Promise.allSettled(sourceTasks.map((task) => task.run()));
+  const seen = new Set<string>();
+  const news: NewsItem[] = [];
+  const sources: NewsSourceStatus[] = [];
+
+  settled.forEach((result, index) => {
+    const task = sourceTasks[index]!;
+    if (result.status !== 'fulfilled') {
+      sources.push({
+        id: task.id,
+        name: task.name,
+        ok: false,
+        count: 0,
+        error: result.reason instanceof Error ? result.reason.message : String(result.reason),
+      });
+      return;
+    }
+
+    let matchedCount = 0;
+    result.value.forEach((entry, rowIdx) => {
+      const built = buildNewsItem({
+        id: `${task.id}-${rowIdx}-${entry.date}`,
+        date: entry.date,
+        time: entry.time,
+        title: entry.title,
+        digest: entry.digest,
+        src: task.name,
+        srcId: task.id,
+        url: entry.url,
+        weight: task.weight,
+      });
+      if (!built) return;
+      const dedupeKey = `${built.date}|${built.title.slice(0, 48)}`;
+      if (seen.has(dedupeKey)) return;
+      seen.add(dedupeKey);
+      news.push(built);
+      matchedCount += 1;
+    });
+
+    sources.push({
+      id: task.id,
+      name: task.name,
+      ok: true,
+      count: matchedCount,
+    });
+  });
+
+  news.sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`) || b.score - a.score);
+  return { news, sources };
+}
+
+async function fetchAuxMarketData(todayDate: string, refresh: boolean): Promise<AuxMarketData> {
+  if (!refresh && auxCache && Date.now() < auxCache.expiresAt) {
+    return auxCache.value;
+  }
+  if (!refresh && inflightAux) {
+    return inflightAux;
+  }
+
+  const job = (async (): Promise<AuxMarketData> => {
+    const [indicesRes, sectorFlowRes, newsRes] = await Promise.all([
+      fetchTencentIndicesAndUs(),
+      fetchEastMoneySectorFlows(),
+      fetchMultiSourceNews(todayDate),
+    ]);
+
+    const data: AuxMarketData = {
+      indices: indicesRes.indices,
+      usQuotesByCode: indicesRes.usQuotesByCode,
+      quoteDateCn: indicesRes.quoteDateCn,
+      quoteDateUs: indicesRes.quoteDateUs,
+      sectorFlowsByKey: sectorFlowRes.flows,
+      news: newsRes.news,
+      newsSources: newsRes.sources,
+      indicesStatus: {
+        ok: indicesRes.ok,
+        source: 'qt.gtimg.cn',
+        count: indicesRes.indices.filter((i) => i.price != null).length,
+        error: indicesRes.error,
+      },
+      sectorFlowStatus: {
+        ok: sectorFlowRes.ok,
+        source: 'push2dycalc.eastmoney.com',
+        count: Object.keys(sectorFlowRes.flows).length,
+        error: sectorFlowRes.error,
+      },
+      updatedAt: new Date().toISOString(),
+    };
+
+    auxCache = { expiresAt: Date.now() + AUX_CACHE_TTL_MS, value: data };
+    return data;
+  })();
+
+  inflightAux = job;
+  try {
+    return await job;
+  } finally {
+    if (inflightAux === job) inflightAux = null;
+  }
+}
+
+function getTencentSymbol(code: string): string {
+  if (/^(43|83|87|88|92)/.test(code)) return `bj${code}`;
+  if (/^[69]/.test(code)) return `sh${code}`;
+  return `sz${code}`;
+}
+
+async function fetchUnadjustedDailyBars(code: string): Promise<StockHistoryPoint[] | null> {
+  const tgSym = getTencentSymbol(code);
+  try {
+    const res = await fetchWithTimeout(
+      `https://web.ifzq.gtimg.cn/appstock/app/kline/kline?param=${tgSym},day,,,90`,
+      { cache: 'no-store', headers: REQUEST_HEADERS },
+      3_200,
+    );
+    if (res.ok) {
+      const json = (await res.json()) as {
+        data?: Record<string, { day?: unknown[][]; qfqday?: unknown[][] }>;
+      };
+      const rows = json.data?.[tgSym]?.day ?? json.data?.[tgSym]?.qfqday ?? [];
+      if (rows.length >= 61) {
+        const bars: StockHistoryPoint[] = [];
+        for (const r of rows) {
+          const tradeDate = String(r[0] ?? '').trim();
+          const open = Number(r[1]);
+          const close = Number(r[2]);
+          const high = Number(r[3]);
+          const low = Number(r[4]);
+          const volume = Number(r[5]);
+          if (
+            tradeDate &&
+            Number.isFinite(open) &&
+            Number.isFinite(close) &&
+            Number.isFinite(high) &&
+            Number.isFinite(low) &&
+            Number.isFinite(volume)
+          ) {
+            bars.push({
+              tradeDate,
+              open,
+              close,
+              high,
+              low,
+              volume,
+              amount: Math.round(close * volume * 100),
+            });
+          }
+        }
+        if (bars.length >= 61) return bars;
+      }
+    }
+  } catch {
+    // Fallback to EastMoney push2his below.
+  }
+
+  try {
+    const secid = `${code.startsWith('6') || code.startsWith('9') ? '1' : '0'}.${code}`;
+    const res = await fetchWithTimeout(
+      `https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=${secid}&klt=101&fqt=0&lmt=90&end=20500101&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58`,
+      { cache: 'no-store', headers: { ...REQUEST_HEADERS, referer: 'https://quote.eastmoney.com/' } },
+      3_200,
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as { data?: { klines?: string[] } };
+    const klines = json.data?.klines ?? [];
+    if (klines.length < 61) return null;
+    const bars: StockHistoryPoint[] = [];
+    for (const line of klines) {
+      const [tradeDate = '', o, c, h, l, v, a] = line.split(',');
+      const open = Number(o);
+      const close = Number(c);
+      const high = Number(h);
+      const low = Number(l);
+      const volume = Number(v);
+      const amount = Number(a);
+      if (
+        tradeDate &&
+        Number.isFinite(open) &&
+        Number.isFinite(close) &&
+        Number.isFinite(high) &&
+        Number.isFinite(low) &&
+        Number.isFinite(volume)
+      ) {
+        bars.push({
+          tradeDate,
+          open,
+          close,
+          high,
+          low,
+          volume,
+          amount: Number.isFinite(amount) ? amount : Math.round(close * volume * 100),
+        });
+      }
+    }
+    return bars.length >= 61 ? bars : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function hydrateDailyFeaturesForCodes(params: {
+  codes: string[];
+  todayDate: string;
+  shanghaiHHMM: number;
+  t1Features?: Record<string, DailyFeatureMetrics>;
+  maxFetch?: number;
+  timeBudgetMs?: number;
+}): Promise<{ features: Record<string, DailyFeatureMetrics>; fetchedCount: number }> {
+  if (dailyFeatCacheDate !== params.todayDate) {
+    dailyFeatCacheDate = params.todayDate;
+    dailyFeatCache.clear();
+  }
+
+  const out: Record<string, DailyFeatureMetrics> = {};
+  const missing: string[] = [];
+
+  for (const code of params.codes) {
+    const mem = dailyFeatCache.get(code);
+    if (mem) {
+      out[code] = mem;
+      continue;
+    }
+    const fromT1 = params.t1Features?.[code];
+    if (fromT1 && params.shanghaiHHMM < 1500) {
+      out[code] = fromT1;
+      continue;
+    }
+    if (fromT1 && params.maxFetch === 0) {
+      out[code] = fromT1;
+      continue;
+    }
+    missing.push(code);
+  }
+
+  const maxFetch = params.maxFetch ?? LIVE_DAILY_FEAT_MAX_FETCH;
+  const toFetch = missing.slice(0, maxFetch);
+  let fetchedCount = 0;
+
+  if (toFetch.length > 0) {
+    const deadline = Date.now() + (params.timeBudgetMs ?? LIVE_DAILY_FEAT_BUDGET_MS);
+    await mapWithConcurrency(toFetch, 8, async (code) => {
+      if (Date.now() > deadline) return;
+      const bars = await fetchUnadjustedDailyBars(code);
+      if (!bars) return;
+      const feat = calcDailyFeatures(code, bars, {
+        todayDate: params.todayDate,
+        shanghaiHHMM: params.shanghaiHHMM,
+      });
+      if (feat) {
+        dailyFeatCache.set(code, feat);
+        out[code] = feat;
+        fetchedCount += 1;
+      }
+    });
+  }
+
+  // Fallback to T-1 feature for any remaining code not fetched within budget
+  for (const code of params.codes) {
+    if (!out[code] && params.t1Features?.[code]) {
+      out[code] = params.t1Features[code]!;
+    }
+  }
+
+  return { features: out, fetchedCount };
+}
+
+function buildCrossRefCandidates(params: {
+  flyPool: DragonHeadV2Snapshot['flyPool'];
+  prePool: DragonHeadV2Snapshot['prePool'];
+  intradayPool: DragonHeadV2Snapshot['intradayPool'];
+  finalPool: DragonHeadV2Snapshot['finalPool'];
+}): Array<NewsDirectionCandidate & { concepts?: string }> {
+  const byCode = new Map<string, NewsDirectionCandidate & { concepts?: string }>();
+
+  const ensure = (
+    code: string,
+    base: {
+      name: string;
+      market: NewsDirectionCandidate['market'];
+      price: number;
+      pct: number;
+      industry: string;
+      concepts?: string;
+    },
+  ) => {
+    let entry = byCode.get(code);
+    if (!entry) {
+      entry = {
+        code,
+        name: base.name,
+        market: base.market,
+        price: base.price,
+        pct: base.pct,
+        industry: base.industry,
+        concepts: base.concepts,
+        poolBadges: [],
+      };
+      byCode.set(code, entry);
+    }
+    return entry;
+  };
+
+  for (const item of params.finalPool) {
+    const entry = ensure(item.code, item);
+    entry.poolBadges.push('⑤飞龙在天');
+    entry.finalScore = item.scoreBreakdown.total;
+  }
+  for (const item of params.intradayPool) {
+    if (item.action === '追龙' || item.action === '不追') {
+      const entry = ensure(item.code, item);
+      entry.poolBadges.push(`④${item.action}`);
+    }
+  }
+  for (const item of params.prePool) {
+    const entry = ensure(item.code, item);
+    entry.poolBadges.push(`②${item.tierLabel}`);
+    entry.geneScore = item.geneScore;
+    if (item.concepts) entry.concepts = item.concepts;
+  }
+  for (const item of params.flyPool.slice(0, 120)) {
+    const entry = ensure(item.code, item);
+    if (entry.poolBadges.length === 0) {
+      entry.poolBadges.push(`①${item.sigLabel}`);
+    }
+    if (entry.geneScore == null) entry.geneScore = item.geneScore;
+    if (!entry.concepts && item.concepts) entry.concepts = item.concepts;
+  }
+
+  return Array.from(byCode.values());
+}
+
+function buildSnapshotFromT1Freeze(params: {
+  t1: LoadedT1Freeze;
+  aux: AuxMarketData;
+  snapshotMode: 't1_frozen' | 't1_fallback';
+  clock: ReturnType<typeof getShanghaiClock>;
+  warnings: string[];
+  marketQuotesStatus: DragonHeadV2Snapshot['upstreamStatus']['marketQuotes'];
+  limitPoolsStatus: DragonHeadV2Snapshot['upstreamStatus']['limitPools'];
+}): DragonHeadV2Snapshot {
+  const { packet, source } = params.t1;
+  const cnPctByCode: Record<string, number | null> = {};
+  for (const stock of packet.flyPool) {
+    cnPctByCode[stock.code] = stock.pct;
+  }
+
+  const sectorFlowsMerged: Record<string, NewsDirectionSectorFlow> = {
+    ...(packet.sectorFlows ?? {}),
+    ...params.aux.sectorFlowsByKey,
+  };
+
+  const dragonCandidates = buildCrossRefCandidates({
+    flyPool: packet.flyPool,
+    prePool: packet.prePool,
+    intradayPool: packet.intradayPool,
+    finalPool: packet.finalPool,
+  });
+
+  const directions = rateNewsDirections({
+    news: params.aux.news,
+    usQuotesByCode: params.aux.usQuotesByCode,
+    cnPctByCode,
+    sectorFlowsByKey: sectorFlowsMerged,
+    dragonCandidates,
+  });
+
+  // 合并指数：A 股优先采用有价数据（盘前无价时保留 T-1 收盘指数），美股始终用最新隔夜实时！
+  const t1IndexByCode = new Map(packet.indices.map((i) => [i.code, i]));
+  const mergedIndices: MarketIndexQuote[] = params.aux.indices.map((liveIdx) => {
+    if (liveIdx.group === 'us' && liveIdx.price != null) return liveIdx;
+    if (liveIdx.price != null) return liveIdx;
+    return t1IndexByCode.get(liveIdx.code) ?? liveIdx;
+  });
+
+  const seedCount = packet.prePool.filter((x) => x.tier === '种子').length;
+  const strongCount = packet.prePool.filter((x) => x.tier === '强').length;
+  const startCount = packet.prePool.filter((x) => x.tier === '启动').length;
+  const auctionDragonCount = packet.auctionPool.filter((x) => x.grade === 'dragon').length;
+  const auctionWatchCount = packet.auctionPool.filter((x) => x.grade === 'watch').length;
+  const auctionOutCount = packet.auctionPool.filter((x) => x.grade === 'out').length;
+  const intradayChaseCount = packet.intradayPool.filter((x) => x.action === '追龙').length;
+  const intradayDropCount = packet.intradayPool.filter((x) => x.action === '弃龙').length;
+  const finalConfirmedCount = packet.finalPool.filter((x) => x.confirmed).length;
+  const finalPositionUsedPct =
+    Math.round(packet.finalPool.reduce((acc, item) => acc + item.positionPct, 0) * 10) / 10;
+
+  const isPreMarketFrozen = params.snapshotMode === 't1_frozen';
+  const modeLabel = isPreMarketFrozen ? 'T-1 收盘定格 · 盘前可用' : 'T-1 共享兜底快照';
+  const modeDescription = isPreMarketFrozen
+    ? `当前处于盘前/非交易时段（或已手动切换 T-1 复盘模式），①②⑤ 龙头池与 Bv2 情绪采用全站共享 ${packet.asOf} 收盘定格，并实时叠加最新「☆ 消息评级」与隔夜美股指数。`
+    : `实时行情上游暂不可用，已自动无缝切换至全站共享 ${packet.asOf} 收盘定格并叠加最新消息评级，保障盘前/盘后复盘不中断。`;
+
+  return {
+    version: 'v2',
+    snapshotMode: params.snapshotMode,
+    modeLabel,
+    modeDescription,
+    asOf: packet.asOf,
+    generatedAt: new Date().toISOString(),
+    shanghaiTime: `${params.clock.date} ${params.clock.timeText}`,
+    quoteDateCn: packet.quoteDateCn ?? packet.asOf,
+    quoteDateUs: params.aux.quoteDateUs,
+    policyAudit: auditPolicy(),
+    sentiment: {
+      ...packet.sentiment,
+      source: 't1_frozen',
+      sourceLabel: `全站共享 ${packet.asOf} 收盘定格`,
+    },
+    indices: mergedIndices,
+    funnelStats: {
+      scannedTotal: packet.scannedTotal,
+      activeTradedTotal: packet.activeTradedTotal,
+      flyCount: packet.flyPool.length,
+      geneGate: packet.geneGate,
+      preCount: packet.prePool.length,
+      seedCount,
+      strongCount,
+      startCount,
+      auctionEvaluatedCount: packet.auctionPool.length,
+      auctionDragonCount,
+      auctionWatchCount,
+      auctionOutCount,
+      intradayTrackCount: packet.intradayPool.length,
+      intradayChaseCount,
+      intradayDropCount,
+      finalCount: packet.finalPool.length,
+      finalConfirmedCount,
+      finalPositionUsedPct,
+      finalPositionCapPct: Math.round(packet.sentiment.adviceMaxPos * 100),
+      dailyFeatCoveredCount: Object.keys(packet.dailyFeatures).length,
+    },
+    flyPool: packet.flyPool,
+    prePool: packet.prePool,
+    auctionPool: packet.auctionPool,
+    intradayPool: packet.intradayPool,
+    finalPool: packet.finalPool,
+    newsRating: {
+      updatedAt: params.aux.updatedAt,
+      totalNewsCount: params.aux.news.length,
+      sources: params.aux.newsSources,
+      directions,
+    },
+    backtestReference: BACKTEST_REFERENCE,
+    upstreamStatus: {
+      marketQuotes: params.marketQuotesStatus,
+      limitPools: params.limitPoolsStatus,
+      dailyFeatures: {
+        ok: true,
+        source: `t1_precomputed(${source})`,
+        count: Object.keys(packet.dailyFeatures).length,
+      },
+      indices: params.aux.indicesStatus,
+      sectorFlows: params.aux.sectorFlowStatus,
+      t1Freeze: {
+        available: true,
+        asOf: packet.asOf,
+        source,
+      },
+    },
+    warnings: params.warnings,
+  };
+}
+
+export async function buildLivePipelinePacket(options?: {
+  now?: Date;
+  maxDailyFeatFetch?: number;
+  dailyFeatBudgetMs?: number;
+  t1Features?: Record<string, DailyFeatureMetrics>;
+  skipAux?: boolean;
+}): Promise<{
+  ok: boolean;
+  isVolZeroPreMarket: boolean;
+  clock: ReturnType<typeof getShanghaiClock>;
+  marketRes: Awaited<ReturnType<typeof fetchAllAShareQuotes>>;
+  limitRes: Awaited<ReturnType<typeof fetchEastMoneyLimitPools>>;
+  packet: PersistedT1FreezePacket | null;
+  warnings: string[];
+}> {
+  const clock = getShanghaiClock(options?.now ?? new Date());
+  const warnings: string[] = [];
+
+  const [marketRes, limitRes] = await Promise.all([
+    fetchAllAShareQuotes(),
+    fetchEastMoneyLimitPools(clock.date),
+  ]);
+
+  if (!marketRes.ok || marketRes.quotes.length === 0) {
+    warnings.push(`实时全市场行情拉取失败（${marketRes.error ?? 'unknown'}）`);
+    return {
+      ok: false,
+      isVolZeroPreMarket: false,
+      clock,
+      marketRes,
+      limitRes,
+      packet: null,
+      warnings,
+    };
+  }
+
+  const eligibleQuotes = marketRes.quotes.filter((q) => !excludeReason(q.code, q.name));
+  const activeCount = eligibleQuotes.filter(
+    (q) => q.price > 0 && q.amt > 0 && q.vol > 0,
+  ).length;
+  const isVolZeroPreMarket =
+    eligibleQuotes.length > 0 &&
+    (activeCount < LIVE_MIN_ACTIVE_STOCKS || activeCount / eligibleQuotes.length < 0.05);
+
+  if (isVolZeroPreMarket) {
+    warnings.push(
+      `当前全市场有效成交仅 ${activeCount}/${eligibleQuotes.length} 只（盘前 09:25 前零成交），已自动切换全站共享 T-1 收盘定格。`,
+    );
+    return {
+      ok: false,
+      isVolZeroPreMarket: true,
+      clock,
+      marketRes,
+      limitRes,
+      packet: null,
+      warnings,
+    };
+  }
+
+  const quotesByCode: Record<string, RawMarketQuote> = {};
+  for (const q of marketRes.quotes) {
+    quotesByCode[q.code] = q;
+  }
+
+  const marketPools =
+    limitRes.ok && limitRes.pools
+      ? limitRes.pools
+      : estimateLimitPoolsFromQuotes(marketRes.quotes, clock.date);
+
+  if (!limitRes.ok) {
+    warnings.push(
+      `东财涨停/炸板/跌停池暂不可用（${limitRes.error ?? 'unknown'}），情绪温度已降级为全市场实时估算口径。`,
+    );
+  }
+
+  const premRes = calcYesterdayLimitUpPremium(
+    marketPools.prev,
+    marketPools.pool,
+    quotesByCode,
+  );
+
+  const sentiment = calcBv2Sentiment({
+    date: marketPools.date || clock.date,
+    prevDate: marketPools.prevDate,
+    source: limitRes.ok ? 'eastmoney_pool' : 'live_estimate',
+    sourceLabel: limitRes.ok ? '东财涨停/炸板/跌停池实测' : '全市场行情估算（降级）',
+    ztN: marketPools.ztN,
+    zbN: marketPools.zbN,
+    dtN: marketPools.dtN,
+    lbN: marketPools.lbN,
+    maxLb: marketPools.maxLb,
+    promo: marketPools.promo,
+    prem: premRes.prem,
+    premSampleN: premRes.sampleN,
+    secRank: marketPools.rank,
+  });
+
+  // 第一遍先构建 ①② 以确定需要补齐 90 日 K 线特征的核心候选代码（优先 ② 全部）
+  const initialPools = buildSignalAndPrePools({
+    quotes: marketRes.quotes,
+    marketPools,
+    dailyFeatures: options?.t1Features ?? {},
+  });
+
+  const candidateCodes = Array.from(
+    new Set([
+      ...initialPools.prePool.map((s) => s.code),
+      ...initialPools.flyPool.slice(0, 60).map((s) => s.code),
+    ]),
+  );
+
+  const { features: dailyFeatures } = await hydrateDailyFeaturesForCodes({
+    codes: candidateCodes,
+    todayDate: clock.date,
+    shanghaiHHMM: clock.hhmm,
+    t1Features: options?.t1Features,
+    maxFetch: options?.maxDailyFeatFetch ?? LIVE_DAILY_FEAT_MAX_FETCH,
+    timeBudgetMs: options?.dailyFeatBudgetMs ?? LIVE_DAILY_FEAT_BUDGET_MS,
+  });
+
+  // 回填日线特征到 ①②
+  const { flyPool, prePool, geneGate, activeTradedTotal } = buildSignalAndPrePools({
+    quotes: marketRes.quotes,
+    marketPools,
+    dailyFeatures,
+  });
+
+  // ③ 竞价辨龙：09:25–09:29 捕获真实 9:25 竞价快照；其余时段用今开价保守还原（P=0）
+  if (auctionFreezeDate !== clock.date) {
+    auctionFreezeDate = clock.date;
+    auctionFreezeMap.clear();
+  }
+  const isAuctionWindow =
+    clock.weekday >= 1 && clock.weekday <= 5 && clock.hhmm >= 925 && clock.hhmm <= 929;
+  if (isAuctionWindow) {
+    for (const stock of prePool) {
+      if (stock.open > 0 && stock.prevClose > 0 && !auctionFreezeMap.has(stock.code)) {
+        auctionFreezeMap.set(stock.code, {
+          open: stock.open,
+          prevClose: stock.prevClose,
+          pct: ((stock.open / stock.prevClose) - 1) * 100,
+          low: stock.low > 0 ? stock.low : null,
+          turn: stock.turnoverRate,
+          vr: stock.volumeRatio,
+          mvYi: stock.mvYi,
+          basis: '925_frozen',
+        });
+      }
+    }
+  }
+
+  const frozenSnapRecord: Record<string, AuctionSnapInput> = {};
+  for (const [code, snap] of auctionFreezeMap.entries()) {
+    frozenSnapRecord[code] = snap;
+  }
+
+  const defaultAuctionBasis =
+    isAuctionWindow || auctionFreezeMap.size > 0 ? '925_frozen' : 'open_reconstructed';
+
+  const auctionPool = buildAuctionPool({
+    prePool,
+    snapByCode: frozenSnapRecord,
+    defaultBasis: defaultAuctionBasis === '925_frozen' && auctionFreezeMap.size === 0
+      ? '925_frozen'
+      : 'open_reconstructed',
+  });
+
+  const intradayPool = buildIntradayPool({
+    prePool,
+    quotesByCode,
+  });
+
+  const finalPool = buildFinalPool({
+    prePool,
+    auctionPool,
+    intradayPool,
+    marketPools,
+    sentiment,
+  });
+
+  const packet: PersistedT1FreezePacket = {
+    schema: 1,
+    asOf: marketPools.date || clock.date,
+    generatedAt: new Date().toISOString(),
+    quoteDateCn: marketPools.date || clock.date,
+    scannedTotal: marketRes.quotes.length,
+    activeTradedTotal,
+    sentiment,
+    indices: [],
+    geneGate,
+    flyPool,
+    prePool,
+    auctionPool,
+    intradayPool,
+    finalPool,
+    dailyFeatures,
+  };
+
+  return {
+    ok: true,
+    isVolZeroPreMarket: false,
+    clock,
+    marketRes,
+    limitRes,
+    packet,
+    warnings,
+  };
+}
+
+export async function getDragonHeadV2Snapshot(options?: {
+  mode?: 'auto' | 'live' | 't1';
+  refresh?: boolean;
+  now?: Date;
+}): Promise<DragonHeadV2Snapshot> {
+  const mode = options?.mode ?? 'auto';
+  const refresh = options?.refresh === true;
+  const cacheKey = `${mode}`;
+
+  if (!refresh) {
+    const cached = snapshotCache.get(cacheKey);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.value;
+    }
+    const existing = inflightSnapshot.get(cacheKey);
+    if (existing) return existing;
+  }
+
+  const job = (async (): Promise<DragonHeadV2Snapshot> => {
+    const clock = getShanghaiClock(options?.now ?? new Date());
+    const [t1, aux] = await Promise.all([
+      getSharedT1Freeze({ forceRemoteCheck: refresh }),
+      fetchAuxMarketData(clock.date, refresh),
+    ]);
+
+    // 显式请求 T-1 共享收盘定格模式
+    if (mode === 't1' && t1) {
+      const snapshot = buildSnapshotFromT1Freeze({
+        t1,
+        aux,
+        snapshotMode: 't1_frozen',
+        clock,
+        warnings: [],
+        marketQuotesStatus: {
+          ok: true,
+          source: `t1_freeze(${t1.source})`,
+          count: t1.packet.scannedTotal,
+        },
+        limitPoolsStatus: {
+          ok: true,
+          source: `t1_freeze(${t1.source})`,
+          ztCount: t1.packet.sentiment.ztN,
+        },
+      });
+      snapshotCache.set(cacheKey, {
+        expiresAt: Date.now() + SNAPSHOT_CACHE_TTL_MS,
+        value: snapshot,
+      });
+      return snapshot;
+    }
+
+    const liveRes = await buildLivePipelinePacket({
+      now: options?.now,
+      t1Features: t1?.packet.dailyFeatures,
+    });
+
+    if (!liveRes.ok || !liveRes.packet) {
+      if (t1) {
+        const fallbackMode: 't1_frozen' | 't1_fallback' = liveRes.isVolZeroPreMarket
+          ? 't1_frozen'
+          : 't1_fallback';
+        const snapshot = buildSnapshotFromT1Freeze({
+          t1,
+          aux,
+          snapshotMode: fallbackMode,
+          clock,
+          warnings: liveRes.warnings,
+          marketQuotesStatus: {
+            ok: liveRes.marketRes.ok,
+            source: liveRes.marketRes.source,
+            count: liveRes.marketRes.quotes.length,
+            error: liveRes.marketRes.error,
+          },
+          limitPoolsStatus: {
+            ok: liveRes.limitRes.ok,
+            source: liveRes.limitRes.source,
+            ztCount: liveRes.limitRes.pools?.ztN ?? 0,
+            error: liveRes.limitRes.error,
+          },
+        });
+        snapshotCache.set(cacheKey, {
+          expiresAt: Date.now() + SNAPSHOT_CACHE_TTL_MS,
+          value: snapshot,
+        });
+        return snapshot;
+      }
+
+      throw new Error(
+        `龙头博弈实时数据与共享 T-1 快照均不可用：${liveRes.warnings.join('；') || 'upstream_unavailable'}`,
+      );
+    }
+
+    const packet = liveRes.packet;
+    const isWeekday = clock.weekday >= 1 && clock.weekday <= 5;
+    const isIntraday = isWeekday && clock.hhmm >= 925 && clock.hhmm < 1500;
+    const snapshotMode: DragonHeadV2SnapshotMode = isIntraday ? 'live' : 'post_close';
+    const modeLabel = isIntraday ? '盘中实时聚合' : '盘后实时收盘';
+    const modeDescription = isIntraday
+      ? '服务端实时聚合全市场 5,300+ 行情、东财涨停/炸板/跌停池与多源快讯（45 秒全站共享缓存）。'
+      : `当前展示 ${packet.asOf} 盘后实时收盘全市场聚合结果（可用于盘后复盘与次日盘前预案）。`;
+
+    const cnPctByCode: Record<string, number | null> = {};
+    for (const q of liveRes.marketRes.quotes) {
+      cnPctByCode[q.code] = q.pct;
+    }
+
+    const dragonCandidates = buildCrossRefCandidates({
+      flyPool: packet.flyPool,
+      prePool: packet.prePool,
+      intradayPool: packet.intradayPool,
+      finalPool: packet.finalPool,
+    });
+
+    const directions = rateNewsDirections({
+      news: aux.news,
+      usQuotesByCode: aux.usQuotesByCode,
+      cnPctByCode,
+      sectorFlowsByKey: aux.sectorFlowsByKey,
+      dragonCandidates,
+    });
+
+    const seedCount = packet.prePool.filter((x) => x.tier === '种子').length;
+    const strongCount = packet.prePool.filter((x) => x.tier === '强').length;
+    const startCount = packet.prePool.filter((x) => x.tier === '启动').length;
+    const auctionDragonCount = packet.auctionPool.filter((x) => x.grade === 'dragon').length;
+    const auctionWatchCount = packet.auctionPool.filter((x) => x.grade === 'watch').length;
+    const auctionOutCount = packet.auctionPool.filter((x) => x.grade === 'out').length;
+    const intradayChaseCount = packet.intradayPool.filter((x) => x.action === '追龙').length;
+    const intradayDropCount = packet.intradayPool.filter((x) => x.action === '弃龙').length;
+    const finalConfirmedCount = packet.finalPool.filter((x) => x.confirmed).length;
+    const finalPositionUsedPct =
+      Math.round(packet.finalPool.reduce((acc, item) => acc + item.positionPct, 0) * 10) / 10;
+
+    const snapshot: DragonHeadV2Snapshot = {
+      version: 'v2',
+      snapshotMode,
+      modeLabel,
+      modeDescription,
+      asOf: packet.asOf,
+      generatedAt: packet.generatedAt,
+      shanghaiTime: `${clock.date} ${clock.timeText}`,
+      quoteDateCn: aux.quoteDateCn ?? packet.asOf,
+      quoteDateUs: aux.quoteDateUs,
+      policyAudit: auditPolicy(),
+      sentiment: packet.sentiment,
+      indices: aux.indices,
+      funnelStats: {
+        scannedTotal: packet.scannedTotal,
+        activeTradedTotal: packet.activeTradedTotal,
+        flyCount: packet.flyPool.length,
+        geneGate: packet.geneGate,
+        preCount: packet.prePool.length,
+        seedCount,
+        strongCount,
+        startCount,
+        auctionEvaluatedCount: packet.auctionPool.length,
+        auctionDragonCount,
+        auctionWatchCount,
+        auctionOutCount,
+        intradayTrackCount: packet.intradayPool.length,
+        intradayChaseCount,
+        intradayDropCount,
+        finalCount: packet.finalPool.length,
+        finalConfirmedCount,
+        finalPositionUsedPct,
+        finalPositionCapPct: Math.round(packet.sentiment.adviceMaxPos * 100),
+        dailyFeatCoveredCount: Object.keys(packet.dailyFeatures).length,
+      },
+      flyPool: packet.flyPool,
+      prePool: packet.prePool,
+      auctionPool: packet.auctionPool,
+      intradayPool: packet.intradayPool,
+      finalPool: packet.finalPool,
+      newsRating: {
+        updatedAt: aux.updatedAt,
+        totalNewsCount: aux.news.length,
+        sources: aux.newsSources,
+        directions,
+      },
+      backtestReference: BACKTEST_REFERENCE,
+      upstreamStatus: {
+        marketQuotes: {
+          ok: liveRes.marketRes.ok,
+          source: liveRes.marketRes.source,
+          count: liveRes.marketRes.quotes.length,
+        },
+        limitPools: {
+          ok: liveRes.limitRes.ok,
+          source: liveRes.limitRes.source,
+          ztCount: packet.sentiment.ztN,
+          error: liveRes.limitRes.error,
+        },
+        dailyFeatures: {
+          ok: Object.keys(packet.dailyFeatures).length > 0,
+          source: 'server_kline_batch',
+          count: Object.keys(packet.dailyFeatures).length,
+        },
+        indices: aux.indicesStatus,
+        sectorFlows: aux.sectorFlowStatus,
+        t1Freeze: {
+          available: Boolean(t1),
+          asOf: t1?.packet.asOf ?? null,
+          source: t1?.source ?? 'none',
+        },
+      },
+      warnings: liveRes.warnings,
+    };
+
+    snapshotCache.set(cacheKey, {
+      expiresAt: Date.now() + SNAPSHOT_CACHE_TTL_MS,
+      value: snapshot,
+    });
+    return snapshot;
+  })();
+
+  inflightSnapshot.set(cacheKey, job);
+  try {
+    return await job;
+  } finally {
+    if (inflightSnapshot.get(cacheKey) === job) {
+      inflightSnapshot.delete(cacheKey);
+    }
+  }
+}

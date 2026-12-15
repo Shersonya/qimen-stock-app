@@ -99,6 +99,7 @@ async function collect() {
     excludeST: false,
     excludeNewStock: false,
     pageSize: 200,
+    endDate: asOf,
   };
   const first = await filterLimitUpStocks(limitRequest);
   assertLiveLimitUpGenerationSource(first);
