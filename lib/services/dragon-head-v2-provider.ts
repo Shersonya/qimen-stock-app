@@ -46,8 +46,8 @@ const CLIST_FIELDS = 'f2,f3,f5,f6,f8,f10,f12,f14,f15,f16,f17,f18,f21,f62,f100,f1
 
 const SNAPSHOT_CACHE_TTL_MS = 45_000;
 const AUX_CACHE_TTL_MS = 180_000;
-const CLIST_TIMEOUT_MS = 3_800;
-const SECTOR_FLOW_TIMEOUT_MS = 3_500;
+const CLIST_TIMEOUT_MS = 6_000;
+const SECTOR_FLOW_TIMEOUT_MS = 4_500;
 const UPSTREAM_FAILURE_COOLDOWN_MS = 300_000;
 const LIVE_MIN_ACTIVE_STOCKS = 100;
 const LIVE_DAILY_FEAT_MAX_FETCH = 42;
@@ -1627,13 +1627,11 @@ export async function getDragonHeadV2Snapshot(options?: {
 
   const job = (async (): Promise<DragonHeadV2Snapshot> => {
     const clock = getShanghaiClock(options?.now ?? new Date());
-    const [t1, aux] = await Promise.all([
-      getSharedT1Freeze({ forceRemoteCheck: refresh }),
-      fetchAuxMarketData(clock.date, refresh),
-    ]);
+    const t1 = await getSharedT1Freeze({ forceRemoteCheck: refresh });
 
     // 显式请求 T-1 共享收盘定格模式
     if (mode === 't1' && t1) {
+      const aux = await fetchAuxMarketData(clock.date, refresh);
       const snapshot = buildSnapshotFromT1Freeze({
         t1,
         aux,
@@ -1658,11 +1656,15 @@ export async function getDragonHeadV2Snapshot(options?: {
       return snapshot;
     }
 
-    const liveRes = await buildLivePipelinePacket({
-      now: options?.now,
-      t1AsOf: t1?.packet.asOf,
-      t1Features: t1?.packet.dailyFeatures,
-    });
+    // 并行拉取实时行情链路与消息/指数/资金流，彻底消除冷启动串行累加耗时
+    const [aux, liveRes] = await Promise.all([
+      fetchAuxMarketData(clock.date, refresh),
+      buildLivePipelinePacket({
+        now: options?.now,
+        t1AsOf: t1?.packet.asOf,
+        t1Features: t1?.packet.dailyFeatures,
+      }),
+    ]);
 
     if (!liveRes.ok || !liveRes.packet) {
       if (t1) {
