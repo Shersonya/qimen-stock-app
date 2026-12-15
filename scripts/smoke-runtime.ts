@@ -73,6 +73,12 @@ const smokeCases: SmokeCase[] = [
   },
   {
     kind: 'page',
+    name: 'page:/dragon-lab/index.html',
+    path: '/dragon-lab/index.html',
+    expectText: '龙头量化选股平台',
+  },
+  {
+    kind: 'page',
     name: 'page:/stock-pool',
     path: '/stock-pool',
     expectText: '股票池',

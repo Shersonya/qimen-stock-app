@@ -1,6 +1,7 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { EstimatedProgressNotice } from '@/components/EstimatedProgressNotice';
@@ -14,7 +15,20 @@ import type {
   DragonHeadSettings,
 } from '@/lib/contracts/dragon-head';
 import type { ApiError } from '@/lib/contracts/qimen';
+import { getSupportedMarketFromStockCode } from '@/lib/markets';
 import { toApiError } from '@/lib/utils/api-error';
+
+type DragonHeadViewMode = 'v1Preview' | 'legacyRules';
+
+type DragonLabBridgeStockPayload = {
+  stockCode?: unknown;
+  stockName?: unknown;
+  latestPrice?: unknown;
+  latestChangePct?: unknown;
+  sector?: unknown;
+  poolStage?: unknown;
+  signalTags?: unknown;
+};
 
 type DragonHeadPanelProps = {
   demoMode?: boolean;
@@ -25,6 +39,88 @@ type DragonHeadPanelProps = {
   onAddStock?: (item: DragonHeadCandidate) => void;
   onAddAllStocks?: (items: DragonHeadCandidate[]) => void;
 };
+
+const STOCK_CODE_RE = /^\d{6}$/;
+const DRAGON_LAB_URL = '/dragon-lab/index.html';
+const DEFAULT_IFRAME_HEIGHT = 960;
+const MIN_IFRAME_HEIGHT = 780;
+const MAX_IFRAME_HEIGHT = 2600;
+
+function normalizeBridgeText(value: unknown, maxLength = 40): string {
+  if (typeof value !== 'string') {
+    return '';
+  }
+
+  return value.replace(/\s+/g, ' ').trim().slice(0, maxLength);
+}
+
+function normalizeBridgeStockCode(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+
+  const trimmed = value.trim();
+  return STOCK_CODE_RE.test(trimmed) ? trimmed : null;
+}
+
+function buildDragonLabCandidate(
+  payload: DragonLabBridgeStockPayload,
+): DragonHeadCandidate | null {
+  const stockCode = normalizeBridgeStockCode(payload.stockCode);
+  if (!stockCode) {
+    return null;
+  }
+
+  const market = getSupportedMarketFromStockCode(stockCode);
+  if (!market) {
+    return null;
+  }
+
+  const stockName = normalizeBridgeText(payload.stockName, 32) || stockCode;
+  const sector = normalizeBridgeText(payload.sector, 32) || null;
+  const poolStage = normalizeBridgeText(payload.poolStage, 24);
+  const rawPrice = Number(payload.latestPrice);
+  const latestPrice = Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : 0;
+  const rawPct = Number(payload.latestChangePct);
+  const latestChangePct = Number.isFinite(rawPct) ? rawPct : null;
+
+  const incomingTags = Array.isArray(payload.signalTags)
+    ? payload.signalTags
+        .map((tag) => normalizeBridgeText(tag, 24))
+        .filter(Boolean)
+    : [];
+  const signalTags = Array.from(
+    new Set(
+      incomingTags.length > 0
+        ? incomingTags
+        : ['龙头量化V1', ...(poolStage ? [poolStage] : [])],
+    ),
+  );
+
+  return {
+    stockCode,
+    stockName,
+    market,
+    sector,
+    latestPrice,
+    latestChangePct,
+    boardChangePct: null,
+    signalTags,
+    isNewThemeLeader: false,
+    isOldCoreLeader: false,
+    isTopBoard: false,
+    canAddToPool: true,
+    reviewFlags: ['来自龙头量化 V1 实时看板，建议结合奇门诊断复核'],
+    strength: {
+      score: 0,
+      formulaVersion: 'dragon-lab-v1',
+      factorBreakdown: [],
+      missingFactors: [],
+      confidence: 1,
+      sourceStatus: [],
+    },
+  };
+}
 
 function formatProviderStatus(data: DragonHeadMonitorResponse['sourceStatus']) {
   const availableCount = data.filter((item) => item.available).length;
@@ -140,11 +236,135 @@ export function DragonHeadPanel({
   onAddStock,
   onAddAllStocks,
 }: DragonHeadPanelProps) {
+  const router = useRouter();
+  const panelRef = useRef<HTMLElement | null>(null);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const [viewMode, setViewMode] = useState<DragonHeadViewMode>(
+    mockMode ? 'legacyRules' : 'v1Preview',
+  );
+  const [iframeHeight, setIframeHeight] = useState<number>(DEFAULT_IFRAME_HEIGHT);
+  const [bridgeFeedback, setBridgeFeedback] = useState<string | null>(null);
   const [monitor, setMonitor] = useState<DragonHeadMonitorResponse | null>(null);
   const [candidates, setCandidates] = useState<DragonHeadCandidate[]>([]);
   const [error, setError] = useState<ApiError | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const poolCodeSet = useMemo(() => new Set(poolStockCodes), [poolStockCodes]);
+
+  const onAddStockRef = useRef(onAddStock);
+  const onAddAllStocksRef = useRef(onAddAllStocks);
+
+  useEffect(() => {
+    onAddStockRef.current = onAddStock;
+    onAddAllStocksRef.current = onAddAllStocks;
+  }, [onAddStock, onAddAllStocks]);
+
+  useEffect(() => {
+    function sendAck(message: string) {
+      const targetWindow = iframeRef.current?.contentWindow;
+      if (!targetWindow) {
+        return;
+      }
+
+      try {
+        targetWindow.postMessage(
+          { type: 'qimen:dragon-lab:ack', message },
+          window.location.origin,
+        );
+      } catch {
+        // Ignore cross-frame ack errors during unload or jsdom teardown.
+      }
+    }
+
+    function handleBridgeMessage(event: MessageEvent) {
+      if (event.origin !== window.location.origin) {
+        return;
+      }
+
+      const frameWindow = iframeRef.current?.contentWindow;
+      if (frameWindow && event.source && event.source !== frameWindow) {
+        return;
+      }
+
+      const payload = event.data as Record<string, unknown> | null;
+      if (!payload || typeof payload !== 'object' || typeof payload.type !== 'string') {
+        return;
+      }
+
+      if (payload.type === 'qimen:dragon-lab:resize') {
+        const rawHeight = Number(payload.height);
+        if (Number.isFinite(rawHeight)) {
+          const clamped = Math.max(
+            MIN_IFRAME_HEIGHT,
+            Math.min(MAX_IFRAME_HEIGHT, Math.round(rawHeight)),
+          );
+          setIframeHeight(clamped);
+        }
+        return;
+      }
+
+      if (payload.type === 'qimen:dragon-lab:back') {
+        panelRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+
+      if (payload.type === 'qimen:dragon-lab:diagnose') {
+        const stockCode = normalizeBridgeStockCode(payload.stockCode);
+        if (!stockCode || !getSupportedMarketFromStockCode(stockCode)) {
+          return;
+        }
+
+        const stockName = normalizeBridgeText(payload.stockName, 32);
+        setBridgeFeedback(
+          `正在打开奇门个股诊断：${stockCode}${stockName && stockName !== stockCode ? ` ${stockName}` : ''}`,
+        );
+        router.push(`/diagnosis/${stockCode}?from=/strategy`);
+        return;
+      }
+
+      if (payload.type === 'qimen:dragon-lab:add-to-pool') {
+        const rawStock = payload.stock as DragonLabBridgeStockPayload | undefined;
+        if (!rawStock || typeof rawStock !== 'object') {
+          return;
+        }
+
+        const candidate = buildDragonLabCandidate(rawStock);
+        if (!candidate) {
+          return;
+        }
+
+        onAddStockRef.current?.(candidate);
+        const notice = `已将 ${candidate.stockCode} ${candidate.stockName} 加入奇门股票池`;
+        setBridgeFeedback(notice);
+        sendAck(notice);
+        return;
+      }
+
+      if (payload.type === 'qimen:dragon-lab:add-to-pool-batch') {
+        const rawList = Array.isArray(payload.stocks) ? payload.stocks.slice(0, 50) : [];
+        const candidatesToAdd = rawList
+          .map((item) =>
+            item && typeof item === 'object'
+              ? buildDragonLabCandidate(item as DragonLabBridgeStockPayload)
+              : null,
+          )
+          .filter((item): item is DragonHeadCandidate => Boolean(item));
+
+        if (candidatesToAdd.length === 0) {
+          return;
+        }
+
+        onAddAllStocksRef.current?.(candidatesToAdd);
+        const notice = `已将 ${candidatesToAdd.length} 只龙头标的加入奇门股票池`;
+        setBridgeFeedback(notice);
+        sendAck(notice);
+      }
+    }
+
+    window.addEventListener('message', handleBridgeMessage);
+    return () => {
+      window.removeEventListener('message', handleBridgeMessage);
+    };
+  }, [router]);
 
   async function loadDragonHeadData() {
     setIsLoading(true);
@@ -166,25 +386,119 @@ export function DragonHeadPanel({
   const executableCandidates = candidates.filter((item) => item.canAddToPool);
 
   return (
-    <article className="workbench-card" data-testid="dragon-head-panel">
+    <article className="workbench-card" data-testid="dragon-head-panel" ref={panelRef}>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="mystic-section-label">龙头博弈</p>
           <h3 className="mt-2 text-2xl font-semibold text-[var(--text-primary)]">
-            主线/情绪监测与候选强度
+            {viewMode === 'v1Preview'
+              ? '龙头量化 V1 实时看板（阶段 B 预览版）'
+              : '主线/情绪监测与候选强度'}
           </h3>
           <p className="mt-3 max-w-3xl text-sm text-[var(--text-secondary)]">
-            固定流程为主线切换监测、强度评分、动态仓位建议，再把可执行候选加入股票池交给奇门继续复核。
+            {viewMode === 'v1Preview'
+              ? '内置全局 Bv2 情绪温度、五级递进漏斗（①飞龙潜渊 → ⑤飞龙在天）与消息评级，并支持一键跳转奇门深度诊断或加入奇门股票池。'
+              : '固定流程为主线切换监测、强度评分、动态仓位建议，再把可执行候选加入股票池交给奇门继续复核。'}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <span className="mystic-chip">{demoMode ? '演示数据' : '实时数据按需检查'}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="mystic-chip">
+            {viewMode === 'v1Preview'
+              ? '阶段 B 实时预览'
+              : demoMode
+                ? '演示数据'
+                : '实时数据按需检查'}
+          </span>
           <span className="mystic-chip">
             {activePoolName ? `当前池 ${activePoolName}` : '首次加入将自动建池'}
           </span>
         </div>
       </div>
 
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-[1.15rem] border border-white/10 bg-white/5 p-2">
+        <div className="flex flex-wrap gap-2" role="group" aria-label="龙头博弈视图切换">
+          <button
+            aria-pressed={viewMode === 'v1Preview'}
+            className={`workbench-tab px-4 py-2 text-sm ${viewMode === 'v1Preview' ? 'is-active' : ''}`}
+            data-testid="dragon-head-view-v1"
+            onClick={() => setViewMode('v1Preview')}
+            type="button"
+          >
+            龙头量化 V1 实时看板（阶段 B 预览版）
+          </button>
+          <button
+            aria-pressed={viewMode === 'legacyRules'}
+            className={`workbench-tab px-4 py-2 text-sm ${viewMode === 'legacyRules' ? 'is-active' : ''}`}
+            data-testid="dragon-head-view-legacy"
+            onClick={() => setViewMode('legacyRules')}
+            type="button"
+          >
+            原奇门规则面板
+          </button>
+        </div>
+        {viewMode === 'v1Preview' ? (
+          <a
+            className="mystic-button-secondary text-sm"
+            data-testid="dragon-lab-open-fullscreen"
+            href={DRAGON_LAB_URL}
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            新窗口全屏打开
+          </a>
+        ) : null}
+      </div>
+
+      {viewMode === 'v1Preview' ? (
+        <div className="mt-5 space-y-4" data-testid="dragon-head-v1-preview">
+          <div className="grid gap-3 lg:grid-cols-2">
+            <div
+              className="rounded-[1rem] border border-amber-400/30 bg-amber-500/10 p-4 text-sm leading-6 text-[var(--text-secondary)]"
+              data-testid="dragon-head-review-guide"
+            >
+              <p className="font-semibold text-[var(--text-primary)]">
+                盘前 / 盘后复盘使用提示
+              </p>
+              <p className="mt-1">
+                15:00 收盘后看板会自动拉取全市场实时收盘数据，建议在「① 飞龙潜渊」点击「⏺ 定格收盘」保存本机快照，次日 09:25 盘前打开即可直接复用 T-1 信号；点任意股票代码可一键发起奇门深度诊断，点「池」或顶部按钮可直接加入奇门股票池。
+              </p>
+            </div>
+            <div
+              className="rounded-[1rem] border border-sky-400/30 bg-sky-500/10 p-4 text-sm leading-6 text-[var(--text-secondary)]"
+              data-testid="dragon-head-phase-a-preview"
+            >
+              <p className="font-semibold text-[var(--text-primary)]">
+                阶段 A 原生融合预告
+              </p>
+              <p className="mt-1">
+                下一阶段将把 V1 评分内核与五级漏斗原生融合进奇门工作台，并升级为服务端每日 15:05 全站共享收盘定格与 09:25 竞价快照，手机端与换设备盘前打开即看。
+              </p>
+            </div>
+          </div>
+
+          {bridgeFeedback ? (
+            <div
+              className="rounded-[0.95rem] border border-emerald-400/35 bg-emerald-500/10 px-4 py-2.5 text-sm text-[var(--text-primary)]"
+              data-testid="dragon-lab-bridge-feedback"
+              role="status"
+            >
+              {bridgeFeedback}
+            </div>
+          ) : null}
+
+          <div className="overflow-hidden rounded-[1.15rem] border border-white/10 bg-[#0b1019]">
+            <iframe
+              className="block w-full border-0 bg-[#0b1019]"
+              data-testid="dragon-lab-iframe"
+              ref={iframeRef}
+              src={DRAGON_LAB_URL}
+              style={{ height: `${iframeHeight}px`, minHeight: `${MIN_IFRAME_HEIGHT}px` }}
+              title="龙头量化 V1 实时看板（阶段 B 预览版）"
+            />
+          </div>
+        </div>
+      ) : (
+        <div data-testid="dragon-head-legacy-rules">
       <div className="mt-6 flex flex-wrap gap-3">
         <button
           className="mystic-button-primary"
@@ -478,6 +792,8 @@ export function DragonHeadPanel({
           </div>
         </section>
       ) : null}
+        </div>
+      )}
     </article>
   );
 }

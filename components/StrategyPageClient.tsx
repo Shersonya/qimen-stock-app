@@ -161,6 +161,10 @@ export function StrategyPageClient({ initialTab, demoMode = false, mockMode }: S
 
   function mapDragonHeadStockToPool(item: DragonHeadCandidate): PoolStock {
     const addDate = getShanghaiDateString();
+    const addSource =
+      item.strength.formulaVersion === 'dragon-lab-v1'
+        ? `龙头量化 V1 / ${item.signalTags.join('、')}`
+        : `龙头博弈 / ${item.strength.score} 分 / ${item.signalTags.join('、')}`;
 
     return {
       stockCode: item.stockCode,
@@ -168,7 +172,7 @@ export function StrategyPageClient({ initialTab, demoMode = false, mockMode }: S
       market: item.market,
       addReason: 'dragon_head',
       addDate,
-      addSource: `龙头博弈 / ${item.strength.score} 分 / ${item.signalTags.join('、')}`,
+      addSource,
       dragonHeadTags: item.signalTags,
       dragonHeadReview: {
         strengthScore: item.strength.score,

@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { StrategyPageClient } from '@/components/StrategyPageClient';
@@ -16,9 +16,13 @@ import { getActivePool } from '@/lib/services/stock-pool';
 import { renderInWorkbench } from '@/tests/ui/render-workbench';
 
 const mockPathname = jest.fn(() => '/strategy');
+const mockPush = jest.fn();
 
 jest.mock('next/navigation', () => ({
   usePathname: () => mockPathname(),
+  useRouter: () => ({
+    push: mockPush,
+  }),
 }));
 
 jest.mock('@/lib/client-api', () => ({
@@ -91,6 +95,7 @@ describe('StrategyPageClient', () => {
   beforeEach(() => {
     window.localStorage.clear();
     mockPathname.mockReturnValue('/strategy');
+    mockPush.mockReset();
     mockedRequestTdxScan.mockReset();
     mockedRequestDragonHeadMonitor.mockReset();
     mockedRequestDragonHeadCandidates.mockReset();
@@ -302,6 +307,8 @@ describe('StrategyPageClient', () => {
 
     renderInWorkbench(<StrategyPageClient />);
     await user.click(screen.getByRole('tab', { name: /龙头博弈/ }));
+    expect(screen.getByTestId('dragon-head-v1-preview')).toBeInTheDocument();
+    await user.click(screen.getByTestId('dragon-head-view-legacy'));
     await user.click(screen.getByRole('button', { name: '加载龙头候选' }));
 
     expect(await screen.findByTestId('dragon-head-monitor-card')).toHaveTextContent(
@@ -469,5 +476,186 @@ describe('StrategyPageClient', () => {
     expect(screen.queryByTestId('tdx-result-table')).not.toBeInTheDocument();
     expect(within(tdxMobileList).getAllByText('信号日 2026-03-20').length).toBeGreaterThan(0);
     expect(within(tdxMobileList).getByText(/近30日涨停 2 次/)).toBeInTheDocument();
+  });
+
+  it('defaults dragon-head tab to V1 live dashboard preview and toggles cleanly to legacy rules', async () => {
+    const user = userEvent.setup();
+
+    renderInWorkbench(<StrategyPageClient initialTab="dragonHead" />);
+
+    expect(screen.getByTestId('dragon-head-v1-preview')).toBeInTheDocument();
+    expect(screen.getByTestId('dragon-head-review-guide')).toHaveTextContent('定格收盘');
+    expect(screen.getByTestId('dragon-head-phase-a-preview')).toHaveTextContent('15:05');
+
+    const fullscreenLink = screen.getByTestId('dragon-lab-open-fullscreen');
+    expect(fullscreenLink).toHaveAttribute('href', '/dragon-lab/index.html');
+    expect(fullscreenLink).toHaveAttribute('target', '_blank');
+
+    const iframe = screen.getByTestId('dragon-lab-iframe');
+    expect(iframe).toHaveAttribute('src', '/dragon-lab/index.html');
+
+    await user.click(screen.getByTestId('dragon-head-view-legacy'));
+    expect(screen.getByTestId('dragon-head-legacy-rules')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '加载龙头候选' })).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('dragon-head-view-v1'));
+    expect(screen.getByTestId('dragon-head-v1-preview')).toBeInTheDocument();
+  });
+
+  it('enforces same-origin postMessage validation and bridges diagnosis, pool additions, and iframe resize', async () => {
+    renderInWorkbench(<StrategyPageClient initialTab="dragonHead" />);
+
+    const iframe = screen.getByTestId('dragon-lab-iframe') as HTMLIFrameElement;
+
+    // 1. Reject cross-origin messages completely
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: 'https://evil.example',
+          data: {
+            type: 'qimen:dragon-lab:diagnose',
+            stockCode: '600519',
+            stockName: '贵州茅台',
+          },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: 'https://evil.example',
+          data: {
+            type: 'qimen:dragon-lab:add-to-pool',
+            stock: {
+              stockCode: '300308',
+              stockName: '中际旭创',
+            },
+          },
+        }),
+      );
+    });
+
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(getActivePool()).toBeNull();
+
+    // 2. Reject invalid stock codes even on same origin
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: window.location.origin,
+          data: {
+            type: 'qimen:dragon-lab:diagnose',
+            stockCode: '../etc/passwd',
+          },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: window.location.origin,
+          data: {
+            type: 'qimen:dragon-lab:add-to-pool',
+            stock: {
+              stockCode: '12345',
+              stockName: '非法代码',
+            },
+          },
+        }),
+      );
+    });
+
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(getActivePool()).toBeNull();
+
+    // 3. Accept valid same-origin diagnosis jump
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: window.location.origin,
+          data: {
+            type: 'qimen:dragon-lab:diagnose',
+            stockCode: '600519',
+            stockName: '贵州茅台',
+          },
+        }),
+      );
+    });
+
+    expect(mockPush).toHaveBeenCalledWith('/diagnosis/600519?from=/strategy');
+
+    // 4. Accept valid same-origin single & batch add-to-pool
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: window.location.origin,
+          data: {
+            type: 'qimen:dragon-lab:add-to-pool',
+            stock: {
+              stockCode: '300308',
+              stockName: '中际旭创',
+              latestPrice: 128.5,
+              latestChangePct: 9.8,
+              sector: '通信设备',
+              poolStage: '②盘前寻龙',
+            },
+          },
+        }),
+      );
+    });
+
+    expect(getActivePool()?.stocks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          stockCode: '300308',
+          stockName: '中际旭创',
+          market: 'CYB',
+          addReason: 'dragon_head',
+          addSource: expect.stringContaining('龙头量化 V1'),
+        }),
+      ]),
+    );
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: window.location.origin,
+          data: {
+            type: 'qimen:dragon-lab:add-to-pool-batch',
+            stocks: [
+              { stockCode: '002594', stockName: '比亚迪', poolStage: '☆消息评级' },
+              { stockCode: 'bad', stockName: '忽略项' },
+            ],
+          },
+        }),
+      );
+    });
+
+    expect(getActivePool()?.stocks.map((s) => s.stockCode)).toEqual(
+      expect.arrayContaining(['300308', '002594']),
+    );
+
+    // 5. Accept valid same-origin resize within clamped bounds
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: window.location.origin,
+          data: {
+            type: 'qimen:dragon-lab:resize',
+            height: 1320,
+          },
+        }),
+      );
+    });
+    expect(iframe.style.height).toBe('1320px');
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: window.location.origin,
+          data: {
+            type: 'qimen:dragon-lab:resize',
+            height: 99999,
+          },
+        }),
+      );
+    });
+    expect(iframe.style.height).toBe('2600px');
   });
 });
