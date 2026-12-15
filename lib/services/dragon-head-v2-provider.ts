@@ -46,6 +46,9 @@ const CLIST_FIELDS = 'f2,f3,f5,f6,f8,f10,f12,f14,f15,f16,f17,f18,f21,f62,f100,f1
 
 const SNAPSHOT_CACHE_TTL_MS = 45_000;
 const AUX_CACHE_TTL_MS = 180_000;
+const CLIST_TIMEOUT_MS = 3_800;
+const SECTOR_FLOW_TIMEOUT_MS = 3_500;
+const UPSTREAM_FAILURE_COOLDOWN_MS = 300_000;
 const LIVE_MIN_ACTIVE_STOCKS = 100;
 const LIVE_DAILY_FEAT_MAX_FETCH = 42;
 const LIVE_DAILY_FEAT_BUDGET_MS = 3_500;
@@ -97,6 +100,8 @@ const dailyFeatCache = new Map<string, DailyFeatureMetrics>();
 
 let auctionFreezeDate = '';
 const auctionFreezeMap = new Map<string, AuctionSnapInput>();
+let clistDisabledUntil = 0;
+let sectorFlowDisabledUntil = 0;
 
 export function resetDragonHeadV2ProviderStateForTests() {
   snapshotCache.clear();
@@ -107,6 +112,8 @@ export function resetDragonHeadV2ProviderStateForTests() {
   dailyFeatCache.clear();
   auctionFreezeDate = '';
   auctionFreezeMap.clear();
+  clistDisabledUntil = 0;
+  sectorFlowDisabledUntil = 0;
 }
 
 export function getShanghaiClock(now = new Date()): {
@@ -214,7 +221,7 @@ async function fetchClistFromHost(host: string): Promise<RawMarketQuote[]> {
           cache: 'no-store',
           headers: { ...REQUEST_HEADERS, referer: 'https://quote.eastmoney.com/' },
         },
-        7_500,
+        CLIST_TIMEOUT_MS,
       );
       if (!response.ok) {
         throw new Error(`http_${response.status}`);
@@ -249,6 +256,15 @@ export async function fetchAllAShareQuotes(): Promise<{
   quotes: RawMarketQuote[];
   error?: string;
 }> {
+  if (Date.now() < clistDisabledUntil) {
+    return {
+      ok: false,
+      source: 'cooldown_t1_fallback',
+      quotes: [],
+      error: 'clist_cooldown_active',
+    };
+  }
+
   const hosts = ['push2dycalc.eastmoney.com', 'push2.eastmoney.com'];
   let lastError = 'unknown';
 
@@ -256,6 +272,7 @@ export async function fetchAllAShareQuotes(): Promise<{
     try {
       const quotes = await fetchClistFromHost(host);
       if (quotes.length >= 2000) {
+        clistDisabledUntil = 0;
         return { ok: true, source: host, quotes };
       }
       lastError = `${host}:too_few_rows_${quotes.length}`;
@@ -264,6 +281,9 @@ export async function fetchAllAShareQuotes(): Promise<{
     }
   }
 
+  if (process.env.QIMEN_COLLECT !== '1') {
+    clistDisabledUntil = Date.now() + UPSTREAM_FAILURE_COOLDOWN_MS;
+  }
   return { ok: false, source: 'unavailable', quotes: [], error: lastError };
 }
 
@@ -633,6 +653,10 @@ export async function fetchEastMoneySectorFlows(): Promise<{
   flows: Record<string, NewsDirectionSectorFlow>;
   error?: string;
 }> {
+  if (Date.now() < sectorFlowDisabledUntil) {
+    return { ok: false, flows: {}, error: 'sector_flow_cooldown_active' };
+  }
+
   const mappings: Array<{ secid: string; key: string }> = [];
   for (const dir of NEWS_DIRECTIONS) {
     if (dir.bk) mappings.push({ secid: `90.${dir.bk}`, key: dir.key });
@@ -652,7 +676,7 @@ export async function fetchEastMoneySectorFlows(): Promise<{
         cache: 'no-store',
         headers: { ...REQUEST_HEADERS, referer: 'https://quote.eastmoney.com/' },
       },
-      5_500,
+      SECTOR_FLOW_TIMEOUT_MS,
     );
     if (!response.ok) throw new Error(`http_${response.status}`);
     const payload = (await response.json()) as {
@@ -736,8 +760,12 @@ export async function fetchEastMoneySectorFlows(): Promise<{
       };
     }
 
+    sectorFlowDisabledUntil = 0;
     return { ok: Object.keys(flows).length > 0, flows };
   } catch (error) {
+    if (process.env.QIMEN_COLLECT !== '1') {
+      sectorFlowDisabledUntil = Date.now() + UPSTREAM_FAILURE_COOLDOWN_MS;
+    }
     return {
       ok: false,
       flows: {},
@@ -1086,6 +1114,7 @@ export async function hydrateDailyFeaturesForCodes(params: {
   codes: string[];
   todayDate: string;
   shanghaiHHMM: number;
+  t1AsOf?: string;
   t1Features?: Record<string, DailyFeatureMetrics>;
   maxFetch?: number;
   timeBudgetMs?: number;
@@ -1105,7 +1134,7 @@ export async function hydrateDailyFeaturesForCodes(params: {
       continue;
     }
     const fromT1 = params.t1Features?.[code];
-    if (fromT1 && params.shanghaiHHMM < 1500) {
+    if (fromT1 && (params.shanghaiHHMM < 1500 || params.t1AsOf === params.todayDate)) {
       out[code] = fromT1;
       continue;
     }
@@ -1221,6 +1250,7 @@ function buildSnapshotFromT1Freeze(params: {
   warnings: string[];
   marketQuotesStatus: DragonHeadV2Snapshot['upstreamStatus']['marketQuotes'];
   limitPoolsStatus: DragonHeadV2Snapshot['upstreamStatus']['limitPools'];
+  liveLimitPools?: PurgedMarketPools | null;
 }): DragonHeadV2Snapshot {
   const { packet, source } = params.t1;
   const cnPctByCode: Record<string, number | null> = {};
@@ -1247,6 +1277,31 @@ function buildSnapshotFromT1Freeze(params: {
     sectorFlowsByKey: sectorFlowsMerged,
     dragonCandidates,
   });
+
+  // 若实时涨停池在云节点可用（例如 EdgeOne Pages 可直连 push2ex），则用实时涨停/炸板/跌停池刷新 Bv2 情绪条！
+  const livePools = params.liveLimitPools;
+  const effectiveSentiment =
+    params.snapshotMode === 't1_fallback' && livePools && livePools.ztN > 0
+      ? calcBv2Sentiment({
+          date: livePools.date || packet.asOf,
+          prevDate: livePools.prevDate || packet.sentiment.prevDate,
+          source: 'eastmoney_pool',
+          sourceLabel: '东财涨停池实时 + T-1 全市场定格',
+          ztN: livePools.ztN,
+          zbN: livePools.zbN,
+          dtN: livePools.dtN,
+          lbN: livePools.lbN,
+          maxLb: livePools.maxLb,
+          promo: livePools.promo,
+          prem: livePools.date === packet.asOf ? packet.sentiment.prem : null,
+          premSampleN: livePools.date === packet.asOf ? packet.sentiment.premSampleN : 0,
+          secRank: livePools.rank,
+        })
+      : {
+          ...packet.sentiment,
+          source: 't1_frozen' as const,
+          sourceLabel: `全站共享 ${packet.asOf} 收盘定格`,
+        };
 
   // 合并指数：A 股优先采用有价数据（盘前无价时保留 T-1 收盘指数），美股始终用最新隔夜实时！
   const t1IndexByCode = new Map(packet.indices.map((i) => [i.code, i]));
@@ -1285,11 +1340,7 @@ function buildSnapshotFromT1Freeze(params: {
     quoteDateCn: packet.quoteDateCn ?? packet.asOf,
     quoteDateUs: params.aux.quoteDateUs,
     policyAudit: auditPolicy(),
-    sentiment: {
-      ...packet.sentiment,
-      source: 't1_frozen',
-      sourceLabel: `全站共享 ${packet.asOf} 收盘定格`,
-    },
+    sentiment: effectiveSentiment,
     indices: mergedIndices,
     funnelStats: {
       scannedTotal: packet.scannedTotal,
@@ -1349,6 +1400,7 @@ export async function buildLivePipelinePacket(options?: {
   now?: Date;
   maxDailyFeatFetch?: number;
   dailyFeatBudgetMs?: number;
+  t1AsOf?: string;
   t1Features?: Record<string, DailyFeatureMetrics>;
   skipAux?: boolean;
 }): Promise<{
@@ -1460,6 +1512,7 @@ export async function buildLivePipelinePacket(options?: {
     codes: candidateCodes,
     todayDate: clock.date,
     shanghaiHHMM: clock.hhmm,
+    t1AsOf: options?.t1AsOf,
     t1Features: options?.t1Features,
     maxFetch: options?.maxDailyFeatFetch ?? LIVE_DAILY_FEAT_MAX_FETCH,
     timeBudgetMs: options?.dailyFeatBudgetMs ?? LIVE_DAILY_FEAT_BUDGET_MS,
@@ -1607,6 +1660,7 @@ export async function getDragonHeadV2Snapshot(options?: {
 
     const liveRes = await buildLivePipelinePacket({
       now: options?.now,
+      t1AsOf: t1?.packet.asOf,
       t1Features: t1?.packet.dailyFeatures,
     });
 
@@ -1633,6 +1687,7 @@ export async function getDragonHeadV2Snapshot(options?: {
             ztCount: liveRes.limitRes.pools?.ztN ?? 0,
             error: liveRes.limitRes.error,
           },
+          liveLimitPools: liveRes.limitRes.ok ? liveRes.limitRes.pools : null,
         });
         snapshotCache.set(cacheKey, {
           expiresAt: Date.now() + SNAPSHOT_CACHE_TTL_MS,

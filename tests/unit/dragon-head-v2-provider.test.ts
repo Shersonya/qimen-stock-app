@@ -291,4 +291,42 @@ describe('dragon-head-v2 provider and shared T-1 close freeze', () => {
     expect(snapshot.flyPool.length).toBeGreaterThan(50);
     expect(snapshot.warnings.length).toBeGreaterThan(0);
   });
+
+  it('overlays live push2ex Bv2 sentiment and activates clist cooldown when clist fails on edge nodes', async () => {
+    let clistCalls = 0;
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/qt/clist/get')) {
+        clistCalls += 1;
+        throw new Error('egress_blocked');
+      }
+      if (url.includes('getTopicZTPool')) {
+        return createJsonResponse({
+          rc: 0,
+          data: {
+            qdate: 20261215,
+            pool: [
+              { c: '600719', n: '大连热电', lbc: 3, fbt: 93000, zbc: 0, fund: 8e7, ltsz: 3e9, hybk: '电力', zdp: 10 },
+            ],
+          },
+        });
+      }
+      if (url.includes('getTopicZBPool') || url.includes('getTopicDTPool')) {
+        return createJsonResponse({ rc: 0, data: { qdate: 20261215, pool: [] } });
+      }
+      if (url.includes('qt.gtimg.cn')) return createTextResponse('');
+      return new Response('unavailable', { status: 503 });
+    }) as typeof fetch;
+
+    const first = await getDragonHeadV2Snapshot({ mode: 'auto', refresh: true });
+    expect(first.snapshotMode).toBe('t1_fallback');
+    expect(first.sentiment.source).toBe('eastmoney_pool');
+    expect(first.sentiment.ztN).toBe(1);
+    const callsAfterFirst = clistCalls;
+
+    // Second refresh should short-circuit clist via cooldown without extra network stalls
+    const second = await getDragonHeadV2Snapshot({ mode: 'auto', refresh: true });
+    expect(second.snapshotMode).toBe('t1_fallback');
+    expect(clistCalls).toBe(callsAfterFirst);
+  });
 });
