@@ -30,6 +30,7 @@ describe('GET /api/dragon-head/v2/snapshot', () => {
       refresh: false,
     });
     expect(body.version).toBe('v2');
+    expect(body.degraded).toBe(false);
     expect(body.sentiment.temp).toBe(demo.sentiment.temp);
   });
 

@@ -511,6 +511,7 @@ export type BacktestExitRow = {
 export type DragonHeadV2Snapshot = {
   version: 'v2';
   snapshotMode: DragonHeadV2SnapshotMode;
+  degraded: boolean;
   modeLabel: string;
   modeDescription: string;
   asOf: string;

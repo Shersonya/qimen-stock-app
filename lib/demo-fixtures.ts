@@ -1262,6 +1262,7 @@ export function getDemoDragonHeadV2Snapshot(
   return {
     version: 'v2',
     snapshotMode: isT1 ? 't1_frozen' : 'post_close',
+    degraded: false,
     modeLabel: isT1 ? 'T-1 收盘定格 · 盘前可用' : '盘后实时收盘',
     modeDescription: isT1
       ? '演示模式：T-1 全站共享收盘定格叠加实时消息评级。'

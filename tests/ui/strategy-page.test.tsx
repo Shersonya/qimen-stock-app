@@ -1,19 +1,10 @@
-import { act, screen, within } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
+import StrategyPage from '@/app/strategy/page';
 import { StrategyPageClient } from '@/components/StrategyPageClient';
-import {
-  requestDragonHeadCandidates,
-  requestDragonHeadMonitor,
-  requestDragonHeadV2Snapshot,
-  requestTdxScan,
-} from '@/lib/client-api';
-import {
-  getDemoDragonHeadCandidatesResponse,
-  getDemoDragonHeadMonitorResponse,
-  getDemoDragonHeadV2Snapshot,
-  getDemoTdxScanResponse,
-} from '@/lib/demo-fixtures';
+import { requestDragonHeadV2Snapshot, requestTdxScan } from '@/lib/client-api';
+import { getDemoDragonHeadV2Snapshot, getDemoTdxScanResponse } from '@/lib/demo-fixtures';
 import { getActivePool } from '@/lib/services/stock-pool';
 import { renderInWorkbench } from '@/tests/ui/render-workbench';
 
@@ -28,13 +19,7 @@ jest.mock('next/navigation', () => ({
 }));
 
 jest.mock('@/lib/client-api', () => ({
-  requestDragonHeadSnapshot: async (payload: Parameters<typeof requestDragonHeadMonitor>[0]) => ({
-    monitor: await mockedRequestDragonHeadMonitor(payload),
-    candidates: await mockedRequestDragonHeadCandidates(payload),
-  }),
   requestDragonHeadV2Snapshot: jest.fn(),
-  requestDragonHeadCandidates: jest.fn(),
-  requestDragonHeadMonitor: jest.fn(),
   requestTdxScan: jest.fn(),
 }));
 
@@ -48,8 +33,6 @@ jest.mock('@/lib/utils/date', () => {
 });
 
 const mockedRequestTdxScan = jest.mocked(requestTdxScan);
-const mockedRequestDragonHeadMonitor = jest.mocked(requestDragonHeadMonitor);
-const mockedRequestDragonHeadCandidates = jest.mocked(requestDragonHeadCandidates);
 const mockedRequestDragonHeadV2Snapshot = jest.mocked(requestDragonHeadV2Snapshot);
 
 function setViewportWidth(width: number) {
@@ -101,8 +84,6 @@ describe('StrategyPageClient', () => {
     mockPathname.mockReturnValue('/strategy');
     mockPush.mockReset();
     mockedRequestTdxScan.mockReset();
-    mockedRequestDragonHeadMonitor.mockReset();
-    mockedRequestDragonHeadCandidates.mockReset();
     mockedRequestDragonHeadV2Snapshot.mockReset();
     setViewportWidth(1024);
     mockedRequestDragonHeadV2Snapshot.mockImplementation(async (options) =>
@@ -114,12 +95,6 @@ describe('StrategyPageClient', () => {
         pageSize: payload.pageSize,
       }),
     );
-    mockedRequestDragonHeadMonitor.mockImplementation(async (payload) =>
-      getDemoDragonHeadMonitorResponse(payload.mode),
-    );
-    mockedRequestDragonHeadCandidates.mockImplementation(async (payload) =>
-      getDemoDragonHeadCandidatesResponse(payload.mode),
-    );
   });
 
   it('switches between dragon-head and TDX tabs without rendering a limit-up tab', async () => {
@@ -127,7 +102,8 @@ describe('StrategyPageClient', () => {
 
     renderInWorkbench(<StrategyPageClient demoMode />);
 
-    expect(screen.getAllByRole('tab')).toHaveLength(2);
+    const strategyTablist = screen.getByRole('tablist', { name: '策略工作台切换' });
+    expect(within(strategyTablist).getAllByRole('tab')).toHaveLength(2);
     expect(screen.queryByRole('tab', { name: /涨停板筛选/ })).not.toBeInTheDocument();
     expect(screen.queryByTestId('limit-up-panel')).not.toBeInTheDocument();
 
@@ -189,148 +165,6 @@ describe('StrategyPageClient', () => {
       'aria-selected',
       'true',
     );
-  });
-
-  it('loads degraded dragon-head data as observation-only and blocks pool actions', async () => {
-    const user = userEvent.setup();
-
-    renderInWorkbench(<StrategyPageClient demoMode mockMode="mock_degraded" />);
-
-    await user.click(screen.getByRole('button', { name: '加载龙头候选' }));
-
-    expect(await screen.findByTestId('dragon-head-monitor-card')).toHaveTextContent('切换指令');
-    expect(screen.getByTestId('dragon-head-source-status')).toHaveTextContent('盘中行情');
-    expect(screen.getByTestId('dragon-head-source-status')).toHaveTextContent('代理/降级');
-    expect(screen.getByTestId('dragon-head-source-status')).toHaveTextContent('盘口封单');
-    expect(screen.getByTestId('dragon-head-source-status')).toHaveTextContent('不可用');
-    expect(screen.getByTestId('dragon-head-candidates-table')).toHaveTextContent('长安汽车');
-    expect(screen.getByTestId('dragon-head-candidates-table')).toHaveTextContent('严重缺失');
-    expect(screen.getByTestId('dragon-head-candidates-table')).toHaveTextContent(
-      '3 项关键因子不可用，需先人工复核',
-    );
-    expect(mockedRequestDragonHeadMonitor).toHaveBeenCalledWith(
-      expect.objectContaining({ mode: 'mock_degraded' }),
-    );
-
-    expect(screen.getByTestId('dragon-head-monitor-card')).toHaveTextContent(
-      '关键数据不足，仅供观察',
-    );
-    expect(
-      within(screen.getByTestId('dragon-head-candidates-table')).getAllByRole('button', {
-        name: '加入股票池',
-      })[0],
-    ).toBeDisabled();
-    expect(
-      (getActivePool()?.stocks ?? []).some((stock) => stock.stockCode === '000625'),
-    ).toBe(false);
-  });
-
-  it('shows disabled pool reasons when dragon-head circuit breaker is active', async () => {
-    const user = userEvent.setup();
-
-    renderInWorkbench(<StrategyPageClient demoMode mockMode="mock_breaker" />);
-
-    await user.click(screen.getByRole('button', { name: '加载龙头候选' }));
-
-    expect(await screen.findByTestId('dragon-head-monitor-card')).toHaveTextContent('熔断已触发');
-    expect(screen.getByTestId('dragon-head-candidates-table')).toHaveTextContent(
-      '熔断生效，暂停 AI 入池建议',
-    );
-    expect(
-      within(screen.getByTestId('dragon-head-candidates-table')).getAllByRole('button', {
-        name: '加入股票池',
-      })[0],
-    ).toBeDisabled();
-  });
-
-  it('renders unavailable decision metrics and keeps observation candidates non-executable', async () => {
-    const user = userEvent.setup();
-    const baseMonitor = getDemoDragonHeadMonitorResponse('mock_degraded');
-    const baseCandidates = getDemoDragonHeadCandidatesResponse('mock_degraded');
-    const decisionMetricStatus = [
-      {
-        key: 'maxBoardHeight' as const,
-        label: '市场最高连板高度',
-        value: null,
-        available: false,
-        source: 'limit_up_30d_activity_only',
-        degradedReason: '近 30 日累计涨停次数不等于连续板高度。',
-      },
-    ];
-
-    mockedRequestDragonHeadMonitor.mockResolvedValueOnce({
-      ...baseMonitor,
-      aiAdviceEnabled: false,
-      summary: '关键决策数据不足，候选仅供观察。',
-      trendSwitch: {
-        ...baseMonitor.trendSwitch,
-        instruction: 'UNAVAILABLE',
-        newThemeFirstBoardCount: null,
-        oldLeaderWeakDays: null,
-        topBoardStrength: null,
-        themeTurnoverGrowthPct: null,
-        evaluable: false,
-        missingMetrics: ['newThemeFirstBoardCount', 'oldLeaderWeakDays'],
-      },
-      circuitBreaker: {
-        triggered: false,
-        reasons: [],
-        evaluable: false,
-        missingMetrics: [
-          'limitDownCount',
-          'yesterdayLimitUpAvgReturn',
-          'maxBoardHeight',
-        ],
-        metrics: {
-          limitDownCount: null,
-          yesterdayLimitUpAvgReturn: null,
-          maxBoardHeight: null,
-        },
-      },
-      newTheme: {
-        ...baseMonitor.newTheme,
-        firstBoardCount: null,
-      },
-      oldTheme: {
-        ...baseMonitor.oldTheme,
-        weakDays: null,
-      },
-      topBoard: {
-        label: '连续板数据不可用',
-        strength: null,
-      },
-      decisionMetricStatus,
-    });
-    mockedRequestDragonHeadCandidates.mockResolvedValueOnce({
-      ...baseCandidates,
-      aiAdviceEnabled: false,
-      decisionMetricStatus,
-      items: baseCandidates.items.map((item) => ({
-        ...item,
-        canAddToPool: false,
-        isTopBoard: false,
-        reviewFlags: [...item.reviewFlags, '关键决策数据不足，仅供观察'],
-      })),
-    });
-
-    renderInWorkbench(<StrategyPageClient />);
-    await user.click(screen.getByRole('tab', { name: /龙头博弈/ }));
-    expect(await screen.findByTestId('dragon-head-native-v2')).toBeInTheDocument();
-    await user.click(screen.getByTestId('dragon-head-view-legacy'));
-    await user.click(screen.getByRole('button', { name: '加载龙头候选' }));
-
-    expect(await screen.findByTestId('dragon-head-monitor-card')).toHaveTextContent(
-      '关键数据不足，仅供观察',
-    );
-    expect(screen.getByTestId('dragon-head-decision-metrics')).toHaveTextContent(
-      '近 30 日累计涨停次数不等于连续板高度',
-    );
-    expect(screen.getByTestId('dragon-head-position-card')).toHaveTextContent('不可用');
-    expect(
-      within(screen.getByTestId('dragon-head-candidates-table')).getAllByRole('button', {
-        name: '加入股票池',
-      })[0],
-    ).toBeDisabled();
   });
 
   it('runs TDX scan with optional 30-day limit-up close filter, sorts, paginates, and resets', async () => {
@@ -468,7 +302,7 @@ describe('StrategyPageClient', () => {
     renderInWorkbench(<StrategyPageClient demoMode />);
 
     expect(screen.getByTestId('strategy-mobile-tab-caption')).toHaveTextContent(
-      '主线切换 + 动态仓位 + 人工复核',
+      'Bv2 情绪温度 + 五级漏斗 + 消息评级',
     );
 
     await user.click(screen.getByRole('tab', { name: /通达信美柱美阳阳/ }));
@@ -486,7 +320,7 @@ describe('StrategyPageClient', () => {
     expect(within(tdxMobileList).getByText(/近30日涨停 2 次/)).toBeInTheDocument();
   });
 
-  it('defaults dragon-head tab to Phase A native V2 fusion view, auto-loads data, switches sub-tabs & modes, and bridges pool/diagnosis', async () => {
+  it('renders ONLY the native fusion Dragon Head view without V1/legacy switchers, switches sub-tabs & modes, and bridges pool/diagnosis', async () => {
     const user = userEvent.setup();
 
     renderInWorkbench(<StrategyPageClient initialTab="dragonHead" />);
@@ -496,6 +330,15 @@ describe('StrategyPageClient', () => {
     expect(screen.getByTestId('dragon-v2-temp-score')).toHaveTextContent('71');
     expect(screen.getByTestId('dragon-v2-phase-badge')).toHaveTextContent('发酵');
     expect(screen.getByTestId('dragon-v2-overview-tab')).toHaveTextContent('中际旭创');
+
+    // Confirm zero version switchers, zero V1 iframe, and zero legacy V0 panel exist
+    expect(screen.queryByTestId('dragon-head-view-native')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('dragon-head-view-v1')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('dragon-head-view-legacy')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('dragon-lab-iframe')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('dragon-lab-open-fullscreen')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('dragon-head-legacy-rules')).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: '龙头博弈视图切换' })).not.toBeInTheDocument();
 
     // Switch to T-1 mode
     await user.click(screen.getByTestId('dragon-v2-mode-t1'));
@@ -541,180 +384,33 @@ describe('StrategyPageClient', () => {
     await user.click(screen.getByTestId('dragon-v2-tab-final'));
     expect(screen.getByTestId('dragon-v2-final-tab')).toBeInTheDocument();
     expect(screen.getByTestId('dragon-v2-backtest-board')).toHaveTextContent('91a9498c');
-
-    // Switch cleanly to Phase B V1 standalone dashboard and legacy rules
-    await user.click(screen.getByTestId('dragon-head-view-v1'));
-    expect(screen.getByTestId('dragon-head-v1-preview')).toBeInTheDocument();
-    const fullscreenLink = screen.getByTestId('dragon-lab-open-fullscreen');
-    expect(fullscreenLink).toHaveAttribute('href', '/dragon-lab/index.html');
-    expect(fullscreenLink).toHaveAttribute('target', '_blank');
-    expect(screen.getByTestId('dragon-lab-iframe')).toHaveAttribute('src', '/dragon-lab/index.html');
-
-    await user.click(screen.getByTestId('dragon-head-view-legacy'));
-    expect(screen.getByTestId('dragon-head-legacy-rules')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '加载龙头候选' })).toBeInTheDocument();
-
-    await user.click(screen.getByTestId('dragon-head-view-native'));
-    expect(await screen.findByTestId('dragon-head-native-v2')).toBeInTheDocument();
   });
 
-  it('enforces same-origin postMessage validation and bridges diagnosis, pool additions, and iframe resize in Phase B V1 view', async () => {
-    const user = userEvent.setup();
-    renderInWorkbench(<StrategyPageClient initialTab="dragonHead" />);
-    await screen.findByTestId('dragon-head-native-v2');
-    await user.click(screen.getByTestId('dragon-head-view-v1'));
-
-    const iframe = screen.getByTestId('dragon-lab-iframe') as HTMLIFrameElement;
-
-    // 1. Reject cross-origin messages completely
-    act(() => {
-      window.dispatchEvent(
-        new MessageEvent('message', {
-          origin: 'https://evil.example',
-          data: {
-            type: 'qimen:dragon-lab:diagnose',
-            stockCode: '600519',
-            stockName: '贵州茅台',
-          },
-        }),
-      );
-      window.dispatchEvent(
-        new MessageEvent('message', {
-          origin: 'https://evil.example',
-          data: {
-            type: 'qimen:dragon-lab:add-to-pool',
-            stock: {
-              stockCode: '300308',
-              stockName: '中际旭创',
-            },
-          },
-        }),
-      );
+  it('gracefully ignores legacy URL params (?dragonMode=v1|legacy, ?mock=...) and renders native fusion view cleanly', async () => {
+    const v1Page = await StrategyPage({
+      searchParams: Promise.resolve({
+        tab: 'dragonHead',
+        dragonMode: 'v1',
+        mock: 'mock_degraded',
+      }),
     });
+    const firstRender = renderInWorkbench(v1Page);
 
-    expect(mockPush).not.toHaveBeenCalled();
-    expect(getActivePool()).toBeNull();
+    expect(await screen.findByTestId('dragon-head-native-v2')).toBeInTheDocument();
+    expect(screen.queryByTestId('dragon-lab-iframe')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('dragon-head-legacy-rules')).not.toBeInTheDocument();
+    firstRender.unmount();
 
-    // 2. Reject invalid stock codes even on same origin
-    act(() => {
-      window.dispatchEvent(
-        new MessageEvent('message', {
-          origin: window.location.origin,
-          data: {
-            type: 'qimen:dragon-lab:diagnose',
-            stockCode: '../etc/passwd',
-          },
-        }),
-      );
-      window.dispatchEvent(
-        new MessageEvent('message', {
-          origin: window.location.origin,
-          data: {
-            type: 'qimen:dragon-lab:add-to-pool',
-            stock: {
-              stockCode: '12345',
-              stockName: '非法代码',
-            },
-          },
-        }),
-      );
+    const legacyPage = await StrategyPage({
+      searchParams: Promise.resolve({
+        tab: 'dragonHead',
+        dragonMode: 'legacy',
+        demo: '1',
+      }),
     });
+    renderInWorkbench(legacyPage);
 
-    expect(mockPush).not.toHaveBeenCalled();
-    expect(getActivePool()).toBeNull();
-
-    // 3. Accept valid same-origin diagnosis jump
-    act(() => {
-      window.dispatchEvent(
-        new MessageEvent('message', {
-          origin: window.location.origin,
-          data: {
-            type: 'qimen:dragon-lab:diagnose',
-            stockCode: '600519',
-            stockName: '贵州茅台',
-          },
-        }),
-      );
-    });
-
-    expect(mockPush).toHaveBeenCalledWith('/diagnosis/600519?from=/strategy');
-
-    // 4. Accept valid same-origin single & batch add-to-pool
-    act(() => {
-      window.dispatchEvent(
-        new MessageEvent('message', {
-          origin: window.location.origin,
-          data: {
-            type: 'qimen:dragon-lab:add-to-pool',
-            stock: {
-              stockCode: '300308',
-              stockName: '中际旭创',
-              latestPrice: 128.5,
-              latestChangePct: 9.8,
-              sector: '通信设备',
-              poolStage: '②盘前寻龙',
-            },
-          },
-        }),
-      );
-    });
-
-    expect(getActivePool()?.stocks).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          stockCode: '300308',
-          stockName: '中际旭创',
-          market: 'CYB',
-          addReason: 'dragon_head',
-          addSource: expect.stringContaining('龙头量化 V1'),
-        }),
-      ]),
-    );
-
-    act(() => {
-      window.dispatchEvent(
-        new MessageEvent('message', {
-          origin: window.location.origin,
-          data: {
-            type: 'qimen:dragon-lab:add-to-pool-batch',
-            stocks: [
-              { stockCode: '002594', stockName: '比亚迪', poolStage: '☆消息评级' },
-              { stockCode: 'bad', stockName: '忽略项' },
-            ],
-          },
-        }),
-      );
-    });
-
-    expect(getActivePool()?.stocks.map((s) => s.stockCode)).toEqual(
-      expect.arrayContaining(['300308', '002594']),
-    );
-
-    // 5. Accept valid same-origin resize within clamped bounds
-    act(() => {
-      window.dispatchEvent(
-        new MessageEvent('message', {
-          origin: window.location.origin,
-          data: {
-            type: 'qimen:dragon-lab:resize',
-            height: 1320,
-          },
-        }),
-      );
-    });
-    expect(iframe.style.height).toBe('1320px');
-
-    act(() => {
-      window.dispatchEvent(
-        new MessageEvent('message', {
-          origin: window.location.origin,
-          data: {
-            type: 'qimen:dragon-lab:resize',
-            height: 99999,
-          },
-        }),
-      );
-    });
-    expect(iframe.style.height).toBe('2600px');
+    expect(await screen.findByTestId('dragon-head-native-v2')).toBeInTheDocument();
+    expect(screen.queryByTestId('dragon-head-view-legacy')).not.toBeInTheDocument();
   });
 });

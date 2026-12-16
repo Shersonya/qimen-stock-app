@@ -1,6 +1,4 @@
 import {
-  getDemoDragonHeadCandidatesResponse,
-  getDemoDragonHeadMonitorResponse,
   getDemoDragonHeadV2Snapshot,
   getDemoBacktestResponse,
   getDemoBatchDiagnosisResults,
@@ -11,12 +9,6 @@ import {
   getDemoTdxScanResponse,
   isDemoMode,
 } from '@/lib/demo-fixtures';
-import type {
-  DragonHeadCandidatesRequest,
-  DragonHeadCandidatesResponse,
-  DragonHeadMonitorRequest,
-  DragonHeadMonitorResponse,
-} from '@/lib/contracts/dragon-head';
 import type { DragonHeadV2Snapshot } from '@/lib/contracts/dragon-head-v2';
 import {
   ERROR_CODES,
@@ -149,31 +141,6 @@ export async function requestBatchDiagnosis(
   }
 
   return postJson<PoolStockDiagnosis[]>('/api/batch-diagnosis', request);
-}
-
-export async function requestDragonHeadSnapshot(request:DragonHeadMonitorRequest) {
-  if(isDemoMode())return {monitor:getDemoDragonHeadMonitorResponse(request.mode),candidates:getDemoDragonHeadCandidatesResponse(request.mode)};
-  return postJson<{monitor:DragonHeadMonitorResponse;candidates:DragonHeadCandidatesResponse}>('/api/dragon-head/snapshot',request);
-}
-
-export async function requestDragonHeadMonitor(
-  request: DragonHeadMonitorRequest,
-): Promise<DragonHeadMonitorResponse> {
-  if (isDemoMode()) {
-    return getDemoDragonHeadMonitorResponse(request.mode);
-  }
-
-  return postJson<DragonHeadMonitorResponse>('/api/dragon-head/monitor', request);
-}
-
-export async function requestDragonHeadCandidates(
-  request: DragonHeadCandidatesRequest,
-): Promise<DragonHeadCandidatesResponse> {
-  if (isDemoMode()) {
-    return getDemoDragonHeadCandidatesResponse(request.mode);
-  }
-
-  return postJson<DragonHeadCandidatesResponse>('/api/dragon-head/candidates', request);
 }
 
 export function requestHistory(stockCode:string){

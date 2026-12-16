@@ -16,6 +16,31 @@ export type LoadedT1Freeze = {
   source: 'remote_market_data' | 'bundled_t1';
 };
 
+function getShanghaiHHMM(date: Date): number {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Shanghai',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(date);
+  const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? '0');
+  const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
+  return hour * 100 + minute;
+}
+
+export function isOfficialPostCloseFreezePacket(
+  packet: PersistedT1FreezePacket,
+  nowMs = Date.now(),
+): boolean {
+  const generatedMs = Date.parse(packet.generatedAt);
+  if (!Number.isFinite(generatedMs) || generatedMs > nowMs) {
+    return false;
+  }
+  const genDate = getShanghaiDateString(new Date(generatedMs));
+  const genHHMM = getShanghaiHHMM(new Date(generatedMs));
+  return genDate > packet.asOf || (genDate === packet.asOf && genHHMM >= 1500);
+}
+
 export function encodeT1FreezePacket(packet: PersistedT1FreezePacket): { body: string } {
   const json = JSON.stringify(packet);
   const body = gzipSync(json, { level: 9 }).toString('base64');
@@ -74,6 +99,7 @@ function loadBundledPacket(): PersistedT1FreezePacket | null {
 export async function getSharedT1Freeze(options?: {
   forceRemoteCheck?: boolean;
   skipRemote?: boolean;
+  now?: Date;
 }): Promise<LoadedT1Freeze | null> {
   if (!cachedPacket) {
     cachedPacket = loadBundledPacket();
@@ -83,15 +109,24 @@ export async function getSharedT1Freeze(options?: {
   const skipRemote =
     options?.skipRemote === true ||
     process.env.QIMEN_COLLECT === '1' ||
-    process.env.NODE_ENV === 'test';
+    (process.env.NODE_ENV === 'test' && options?.skipRemote !== false);
+
+  const nowDate = options?.now ?? new Date();
+  const nowMs = nowDate.getTime();
+  const todayShanghai = getShanghaiDateString(nowDate);
+  const nowHHMM = getShanghaiHHMM(nowDate);
+
+  const cachedNeedsUpgrade =
+    !cachedPacket ||
+    todayShanghai > getShanghaiDateString(new Date(cachedPacket.generatedAt)) ||
+    (nowHHMM >= 1505 &&
+      (cachedPacket.asOf < todayShanghai ||
+        !isOfficialPostCloseFreezePacket(cachedPacket, nowMs)));
 
   const shouldCheckRemote =
     !skipRemote &&
     (options?.forceRemoteCheck ||
-      (Date.now() >= nextRemoteCheckAt &&
-        (!cachedPacket ||
-          getShanghaiDateString() >
-            getShanghaiDateString(new Date(cachedPacket.generatedAt)))));
+      (nowMs >= nextRemoteCheckAt && cachedNeedsUpgrade));
 
   if (shouldCheckRemote) {
     pendingRemoteCheck ??= (async () => {
@@ -117,7 +152,7 @@ export async function getSharedT1Freeze(options?: {
       } catch {
         // Keep validated bundled T-1 packet when offline or remote branch not yet refreshed.
       } finally {
-        nextRemoteCheckAt = Date.now() + REMOTE_CHECK_INTERVAL_MS;
+        nextRemoteCheckAt = nowMs + REMOTE_CHECK_INTERVAL_MS;
         pendingRemoteCheck = null;
       }
     })();

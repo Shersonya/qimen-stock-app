@@ -5,8 +5,7 @@ import { useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 
 import { DragonHeadPanel } from '@/components/DragonHeadPanel';
 import { TdxScanPanel } from '@/components/TdxScanPanel';
-import { useWorkspaceSettings } from '@/components/providers/WorkspaceSettingsProvider';
-import type { DragonHeadCandidate, DragonHeadMode } from '@/lib/contracts/dragon-head';
+import type { DragonHeadCandidate } from '@/lib/contracts/dragon-head';
 import type { PoolStock } from '@/lib/contracts/strategy';
 import { useToast } from '@/lib/hooks/use-toast';
 import type { TdxScanResult } from '@/lib/tdx/types';
@@ -16,7 +15,6 @@ import { getShanghaiDateString } from '@/lib/utils/date';
 type StrategyPageClientProps = {
   initialTab?: StrategyTab;
   demoMode?: boolean;
-  mockMode?: DragonHeadMode;
 };
 
 type StrategyTab = 'dragonHead' | 'tdx';
@@ -35,8 +33,8 @@ const STRATEGY_TABS: Array<{
     id: 'dragonHead',
     label: '龙头博弈',
     mobileLabel: '龙头博弈',
-    mobileHint: '主线切换',
-    caption: '主线切换 + 动态仓位 + 人工复核',
+    mobileHint: '盘前/盘后',
+    caption: 'Bv2 情绪温度 + 五级漏斗 + 消息评级',
   },
   {
     id: 'tdx',
@@ -67,8 +65,7 @@ function subscribeToStrategyTab(onStoreChange: () => void) {
   };
 }
 
-export function StrategyPageClient({ initialTab, demoMode = false, mockMode }: StrategyPageClientProps) {
-  const { dragonHeadConfigOverride } = useWorkspaceSettings();
+export function StrategyPageClient({ initialTab, demoMode = false }: StrategyPageClientProps) {
   const defaultTab: StrategyTab = demoMode ? 'dragonHead' : 'tdx';
   const persistedTab = useSyncExternalStore(
     subscribeToStrategyTab,
@@ -164,9 +161,7 @@ export function StrategyPageClient({ initialTab, demoMode = false, mockMode }: S
     const addSource =
       item.strength.formulaVersion === 'dragon-head-v2'
         ? `龙头博弈 V2 / ${item.signalTags.join('、')}`
-        : item.strength.formulaVersion === 'dragon-lab-v1'
-          ? `龙头量化 V1 / ${item.signalTags.join('、')}`
-          : `龙头博弈 / ${item.strength.score} 分 / ${item.signalTags.join('、')}`;
+        : `龙头博弈 / ${item.strength.score} 分 / ${item.signalTags.join('、')}`;
 
     return {
       stockCode: item.stockCode,
@@ -262,8 +257,6 @@ export function StrategyPageClient({ initialTab, demoMode = false, mockMode }: S
             <DragonHeadPanel
               activePoolName={activePool?.name}
               demoMode={demoMode}
-              dragonHeadConfig={dragonHeadConfigOverride}
-              mockMode={mockMode}
               onAddAllStocks={(items) => commitPoolStocks(items.map(mapDragonHeadStockToPool))}
               onAddStock={(item) => commitPoolStocks([mapDragonHeadStockToPool(item)])}
               poolStockCodes={activePool?.stocks.map((stock) => stock.stockCode)}

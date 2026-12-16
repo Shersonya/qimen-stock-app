@@ -65,7 +65,7 @@ export function DragonHeadV2View({
       setSnapshot(data);
     } catch (nextError) {
       setError(
-        toApiError(nextError, 'API_ERROR', '龙头博弈原生数据加载失败，请点击重试或切换 V1 独立看板。'),
+        toApiError(nextError, 'API_ERROR', '龙头博弈数据加载失败，请点击重试。'),
       );
     } finally {
       setIsLoading(false);

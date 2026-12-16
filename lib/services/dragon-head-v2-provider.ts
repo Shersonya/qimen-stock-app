@@ -33,7 +33,12 @@ import {
   buildNewsItem,
   rateNewsDirections,
 } from '@/lib/dragon-head-v2/news';
-import { getSharedT1Freeze, type LoadedT1Freeze } from '@/lib/services/dragon-head-v2-t1';
+import { getTdxSectorByCode } from '@/lib/dragon-head-v2/sector-map';
+import {
+  getSharedT1Freeze,
+  isOfficialPostCloseFreezePacket,
+  type LoadedT1Freeze,
+} from '@/lib/services/dragon-head-v2-t1';
 import type { StockHistoryPoint } from '@/lib/services/stock-history';
 import { mapWithConcurrency } from '@/lib/utils/async';
 import { getShanghaiDateString, shiftDateString } from '@/lib/utils/date';
@@ -41,13 +46,20 @@ import { fetchWithTimeout } from '@/lib/utils/fetch';
 
 const EM_UT = 'c92c50e6b0fab2c17cd5e276e9a79c42';
 const EM_POOL_UT = '7eea3edcaed734bea9cbfc24409ed989';
-const CLIST_PARTS = ['m:1+t:2,m:0+t:6', 'm:1+t:23', 'm:0+t:80'] as const;
+const CLIST_PARTS = ['m:1+t:2', 'm:0+t:6', 'm:1+t:23', 'm:0+t:80'] as const;
 const CLIST_FIELDS = 'f2,f3,f5,f6,f8,f10,f12,f14,f15,f16,f17,f18,f21,f62,f100,f103';
 
 const SNAPSHOT_CACHE_TTL_MS = 45_000;
 const AUX_CACHE_TTL_MS = 180_000;
-const CLIST_TIMEOUT_MS = 6_000;
-const SECTOR_FLOW_TIMEOUT_MS = 4_500;
+const CLIST_TIMEOUT_MS = 3_200;
+const CLIST_COLLECT_TIMEOUT_MS = 10_000;
+const LIMIT_POOL_TIMEOUT_MS = 3_200;
+const LIMIT_POOL_COLLECT_TIMEOUT_MS = 8_000;
+const TENCENT_BATCH_TIMEOUT_MS = 3_500;
+const TENCENT_BATCH_SIZE = 80;
+const SINA_HQ_TIMEOUT_MS = 2_200;
+const SECTOR_FLOW_TIMEOUT_MS = 3_000;
+const NEWS_TIMEOUT_MS = 3_200;
 const UPSTREAM_FAILURE_COOLDOWN_MS = 300_000;
 const LIVE_MIN_ACTIVE_STOCKS = 100;
 const LIVE_DAILY_FEAT_MAX_FETCH = 42;
@@ -101,7 +113,10 @@ const dailyFeatCache = new Map<string, DailyFeatureMetrics>();
 let auctionFreezeDate = '';
 const auctionFreezeMap = new Map<string, AuctionSnapInput>();
 let clistDisabledUntil = 0;
+let limitPoolDisabledUntil = 0;
+let sinaQuotesDisabledUntil = 0;
 let sectorFlowDisabledUntil = 0;
+const newsSourceDisabledUntil = new Map<string, number>();
 
 export function resetDragonHeadV2ProviderStateForTests() {
   snapshotCache.clear();
@@ -113,7 +128,21 @@ export function resetDragonHeadV2ProviderStateForTests() {
   auctionFreezeDate = '';
   auctionFreezeMap.clear();
   clistDisabledUntil = 0;
+  limitPoolDisabledUntil = 0;
+  sinaQuotesDisabledUntil = 0;
   sectorFlowDisabledUntil = 0;
+  newsSourceDisabledUntil.clear();
+}
+
+export function getExpectedCompletedTradingDate(
+  clock: ReturnType<typeof getShanghaiClock>,
+): string {
+  const { date, weekday, hhmm } = clock;
+  if (weekday >= 1 && weekday <= 5) {
+    if (hhmm >= 1505) return date;
+    return shiftDateString(date, weekday === 1 ? -3 : -1);
+  }
+  return shiftDateString(date, weekday === 6 ? -1 : -2);
 }
 
 export function getShanghaiClock(now = new Date()): {
@@ -209,8 +238,24 @@ function parseEastMoneyClistRow(raw: Record<string, unknown>): RawMarketQuote | 
   };
 }
 
+type StockQuoteMeta = {
+  industry?: string;
+  concepts?: string;
+};
+
+function getClistTimeoutMs(): number {
+  return process.env.QIMEN_COLLECT === '1' ? CLIST_COLLECT_TIMEOUT_MS : CLIST_TIMEOUT_MS;
+}
+
+function getLimitPoolTimeoutMs(): number {
+  return process.env.QIMEN_COLLECT === '1'
+    ? LIMIT_POOL_COLLECT_TIMEOUT_MS
+    : LIMIT_POOL_TIMEOUT_MS;
+}
+
 async function fetchClistFromHost(host: string): Promise<RawMarketQuote[]> {
-  const results = await Promise.all(
+  const timeoutMs = getClistTimeoutMs();
+  const settled = await Promise.allSettled(
     CLIST_PARTS.map(async (fsParam) => {
       const url =
         `https://${host}/api/qt/clist/get?fs=${encodeURIComponent(fsParam)}` +
@@ -221,7 +266,7 @@ async function fetchClistFromHost(host: string): Promise<RawMarketQuote[]> {
           cache: 'no-store',
           headers: { ...REQUEST_HEADERS, referer: 'https://quote.eastmoney.com/' },
         },
-        CLIST_TIMEOUT_MS,
+        timeoutMs,
       );
       if (!response.ok) {
         throw new Error(`http_${response.status}`);
@@ -239,52 +284,393 @@ async function fetchClistFromHost(host: string): Promise<RawMarketQuote[]> {
 
   const seen = new Set<string>();
   const quotes: RawMarketQuote[] = [];
-  for (const batch of results) {
-    for (const row of batch) {
+  let firstError = '';
+  for (const res of settled) {
+    if (res.status !== 'fulfilled') {
+      if (!firstError) {
+        firstError = res.reason instanceof Error ? res.reason.message : String(res.reason);
+      }
+      continue;
+    }
+    for (const row of res.value) {
       const parsed = parseEastMoneyClistRow(row);
       if (!parsed || seen.has(parsed.code)) continue;
       seen.add(parsed.code);
       quotes.push(parsed);
     }
   }
+  if (quotes.length === 0 && firstError) {
+    throw new Error(firstError);
+  }
   return quotes;
 }
 
-export async function fetchAllAShareQuotes(): Promise<{
+export function parseTencentStockQuoteLine(
+  body: string,
+  metaByCode?: Record<string, StockQuoteMeta>,
+): { quote: RawMarketQuote; tradeDate: string | null } | null {
+  const parts = body.split('~');
+  if (parts.length < 40) return null;
+
+  const name = (parts[1] ?? '').trim();
+  const code = (parts[2] ?? '').trim();
+  if (!/^\d{6}$/.test(code) || !name) return null;
+
+  const price = toFiniteNumber(parts[3]) ?? 0;
+  const prevClose = toFiniteNumber(parts[4]) ?? 0;
+  const open = toFiniteNumber(parts[5]) ?? 0;
+  const rawVol = toFiniteNumber(parts[6]) ?? 0;
+  const pctRaw = toFiniteNumber(parts[32]);
+  const pct =
+    pctRaw != null
+      ? pctRaw
+      : price > 0 && prevClose > 0
+        ? Math.round(((price - prevClose) / prevClose) * 10000) / 100
+        : 0;
+  const high = toFiniteNumber(parts[33]) ?? 0;
+  const low = toFiniteNumber(parts[34]) ?? 0;
+
+  const slash35 = (parts[35] ?? '').split('/');
+  const amtFrom35 = slash35.length >= 3 ? toFiniteNumber(slash35[2]) : null;
+  const amtWan37 = toFiniteNumber(parts[37]);
+  const amt = amtFrom35 != null && amtFrom35 >= 0 ? amtFrom35 : (amtWan37 ?? 0) * 1e4;
+
+  // STAR board (688xxx) reports raw volume in shares on qt.gtimg.cn instead of 100-share hands.
+  let vol = rawVol;
+  if (rawVol > 0 && price > 0 && amt > 0) {
+    const ratioAsShares = (rawVol * price) / amt;
+    const ratioAsHands = (rawVol * 100 * price) / amt;
+    if (Math.abs(ratioAsShares - 1) < Math.abs(ratioAsHands - 1) && ratioAsHands > 10) {
+      vol = Math.round(rawVol / 100);
+    }
+  }
+
+  const turnoverRate = toFiniteNumber(parts[38]) ?? 0;
+  const mvYi = toFiniteNumber(parts[44]) ?? 0;
+  const volumeRatio = toFiniteNumber(parts[49]) ?? 0;
+
+  const rawTs = parts[30] ?? '';
+  const digits8 = rawTs.replace(/\D/g, '').slice(0, 8);
+  const tradeDate = /^\d{8}$/.test(digits8) ? compactToDashed(digits8) : null;
+
+  const meta = metaByCode?.[code];
+  const tdx = getTdxSectorByCode(code);
+  const industry = meta?.industry || tdx?.sub || tdx?.broad || '';
+  const concepts = meta?.concepts || '';
+
+  return {
+    quote: {
+      code,
+      name,
+      price,
+      pct,
+      prevClose,
+      open,
+      high,
+      low,
+      vol,
+      amt,
+      turnoverRate,
+      volumeRatio,
+      mvYi,
+      mainNetInYi: null,
+      industry,
+      concepts,
+    },
+    tradeDate,
+  };
+}
+
+export async function fetchTencentBatchQuotes(
+  codes: string[],
+  metaByCode?: Record<string, StockQuoteMeta>,
+): Promise<{
+  ok: boolean;
+  quotes: RawMarketQuote[];
+  quoteDateCn: string | null;
+  error?: string;
+}> {
+  const uniqueCodes = Array.from(
+    new Set(codes.filter((c) => /^\d{6}$/.test(c))),
+  );
+  if (uniqueCodes.length === 0) {
+    return { ok: false, quotes: [], quoteDateCn: null, error: 'empty_codes' };
+  }
+
+  const chunks: string[][] = [];
+  for (let i = 0; i < uniqueCodes.length; i += TENCENT_BATCH_SIZE) {
+    chunks.push(uniqueCodes.slice(i, i + TENCENT_BATCH_SIZE));
+  }
+
+  const quotes: RawMarketQuote[] = [];
+  const seen = new Set<string>();
+  let quoteDateCn: string | null = null;
+  let lastError: string | undefined;
+
+  await mapWithConcurrency(chunks, 8, async (chunk) => {
+    const syms = chunk.map(getTencentSymbol).join(',');
+    try {
+      const response = await fetchWithTimeout(
+        `https://qt.gtimg.cn/q=${syms}`,
+        { cache: 'no-store', headers: REQUEST_HEADERS },
+        TENCENT_BATCH_TIMEOUT_MS,
+      );
+      if (!response.ok) {
+        lastError = `http_${response.status}`;
+        return;
+      }
+      const text = decodeGbkBuffer(await response.arrayBuffer());
+      const lineRegex = /v_([a-zA-Z0-9_]+)="([^"]*)"/g;
+      let match: RegExpExecArray | null = lineRegex.exec(text);
+      while (match) {
+        const parsed = parseTencentStockQuoteLine(match[2]!, metaByCode);
+        if (parsed && !seen.has(parsed.quote.code)) {
+          seen.add(parsed.quote.code);
+          quotes.push(parsed.quote);
+          if (parsed.tradeDate && (!quoteDateCn || parsed.tradeDate > quoteDateCn)) {
+            quoteDateCn = parsed.tradeDate;
+          }
+        }
+        match = lineRegex.exec(text);
+      }
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
+    }
+  });
+
+  return {
+    ok: quotes.length > 0,
+    quotes,
+    quoteDateCn,
+    ...(quotes.length === 0 ? { error: lastError ?? 'tencent_empty' } : {}),
+  };
+}
+
+export async function fetchSinaMarketQuotes(
+  metaByCode?: Record<string, StockQuoteMeta>,
+): Promise<{
+  ok: boolean;
+  quotes: RawMarketQuote[];
+  error?: string;
+}> {
+  if (Date.now() < sinaQuotesDisabledUntil) {
+    return { ok: false, quotes: [], error: 'sina_quotes_cooldown_active' };
+  }
+
+  const queries = [
+    { page: 1, sort: 'changepercent', asc: 0 },
+    { page: 2, sort: 'changepercent', asc: 0 },
+    { page: 3, sort: 'changepercent', asc: 0 },
+    { page: 4, sort: 'changepercent', asc: 0 },
+    { page: 1, sort: 'changepercent', asc: 1 },
+    { page: 1, sort: 'amount', asc: 0 },
+    { page: 2, sort: 'amount', asc: 0 },
+  ] as const;
+
+  const settled = await Promise.allSettled(
+    queries.map(async ({ page, sort, asc }) => {
+      const url =
+        'https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/Market_Center.getHQNodeData' +
+        `?page=${page}&num=100&sort=${sort}&asc=${asc}&node=hs_a`;
+      const response = await fetchWithTimeout(
+        url,
+        {
+          cache: 'no-store',
+          headers: { ...REQUEST_HEADERS, referer: 'https://finance.sina.com.cn/' },
+        },
+        SINA_HQ_TIMEOUT_MS,
+      );
+      if (!response.ok) {
+        throw new Error(`http_${response.status}`);
+      }
+      const rows = (await response.json()) as Array<Record<string, unknown>> | null;
+      if (!Array.isArray(rows)) {
+        throw new Error('invalid_json');
+      }
+      return rows;
+    }),
+  );
+
+  const seen = new Set<string>();
+  const quotes: RawMarketQuote[] = [];
+  let firstError = '';
+
+  for (const res of settled) {
+    if (res.status !== 'fulfilled') {
+      if (!firstError) {
+        firstError = res.reason instanceof Error ? res.reason.message : String(res.reason);
+      }
+      continue;
+    }
+    for (const raw of res.value) {
+      const code = String(raw.code ?? '').trim();
+      const name = String(raw.name ?? '').trim();
+      if (!/^\d{6}$/.test(code) || !name || seen.has(code)) continue;
+      seen.add(code);
+
+      const price = toFiniteNumber(raw.trade) ?? 0;
+      const pct = toFiniteNumber(raw.changepercent) ?? 0;
+      const prevClose = toFiniteNumber(raw.settlement) ?? 0;
+      const open = toFiniteNumber(raw.open) ?? 0;
+      const high = toFiniteNumber(raw.high) ?? 0;
+      const low = toFiniteNumber(raw.low) ?? 0;
+      const volShares = toFiniteNumber(raw.volume) ?? 0;
+      const amt = toFiniteNumber(raw.amount) ?? 0;
+      const turnoverRate = toFiniteNumber(raw.turnoverratio) ?? 0;
+      const nmcWan = toFiniteNumber(raw.nmc) ?? 0;
+      const meta = metaByCode?.[code];
+      const tdx = getTdxSectorByCode(code);
+
+      quotes.push({
+        code,
+        name,
+        price,
+        pct,
+        prevClose,
+        open,
+        high,
+        low,
+        vol: Math.round(volShares / 100),
+        amt,
+        turnoverRate,
+        volumeRatio: 0,
+        mvYi: nmcWan > 0 ? nmcWan / 1e4 : 0,
+        mainNetInYi: null,
+        industry: meta?.industry || tdx?.sub || tdx?.broad || '',
+        concepts: meta?.concepts || '',
+      });
+    }
+  }
+
+  if (quotes.length === 0) {
+    if (process.env.QIMEN_COLLECT !== '1') {
+      sinaQuotesDisabledUntil = Date.now() + UPSTREAM_FAILURE_COOLDOWN_MS;
+    }
+    return { ok: false, quotes: [], error: firstError || 'sina_empty' };
+  }
+
+  sinaQuotesDisabledUntil = 0;
+  return { ok: true, quotes };
+}
+
+export async function fetchAllAShareQuotes(options?: {
+  seedCodes?: string[];
+  metaByCode?: Record<string, StockQuoteMeta>;
+  allowMultiSourceFallback?: boolean;
+}): Promise<{
   ok: boolean;
   source: string;
   quotes: RawMarketQuote[];
   error?: string;
 }> {
-  if (Date.now() < clistDisabledUntil) {
-    return {
-      ok: false,
-      source: 'cooldown_t1_fallback',
-      quotes: [],
-      error: 'clist_cooldown_active',
-    };
-  }
+  let clistError = '';
+  const clistInCooldown = Date.now() < clistDisabledUntil;
 
-  const hosts = ['push2dycalc.eastmoney.com', 'push2.eastmoney.com'];
-  let lastError = 'unknown';
-
-  for (const host of hosts) {
+  if (!clistInCooldown) {
+    const host = 'push2dycalc.eastmoney.com';
     try {
       const quotes = await fetchClistFromHost(host);
       if (quotes.length >= 2000) {
         clistDisabledUntil = 0;
         return { ok: true, source: host, quotes };
       }
-      lastError = `${host}:too_few_rows_${quotes.length}`;
+      clistError = `${host}:too_few_rows_${quotes.length}`;
     } catch (error) {
-      lastError = `${host}:${error instanceof Error ? error.message : String(error)}`;
+      clistError = `${host}:${error instanceof Error ? error.message : String(error)}`;
     }
+
+    if (process.env.QIMEN_COLLECT !== '1') {
+      clistDisabledUntil = Date.now() + UPSTREAM_FAILURE_COOLDOWN_MS;
+    }
+  } else {
+    clistError = 'clist_cooldown_active';
   }
 
-  if (process.env.QIMEN_COLLECT !== '1') {
-    clistDisabledUntil = Date.now() + UPSTREAM_FAILURE_COOLDOWN_MS;
+  // Tier 2 / Tier 3: Cloud-resilient multi-source live quotes (Tencent qt.gtimg.cn + Sina HQ)
+  if (options?.allowMultiSourceFallback !== false && process.env.QIMEN_COLLECT !== '1') {
+    const seedCodes = Array.from(
+      new Set([
+        ...(options?.seedCodes ?? []),
+        ...NEWS_DIRECTIONS.flatMap((dir) => dir.refs.map((r) => r.c)),
+      ]),
+    );
+    const metaByCode = options?.metaByCode;
+
+    const [tencentSeedRes, sinaRes] = await Promise.all([
+      seedCodes.length > 0
+        ? fetchTencentBatchQuotes(seedCodes, metaByCode)
+        : Promise.resolve({ ok: false, quotes: [] as RawMarketQuote[], quoteDateCn: null, error: 'no_seeds' }),
+      fetchSinaMarketQuotes(metaByCode),
+    ]);
+
+    const mergedByCode = new Map<string, RawMarketQuote>();
+    for (const q of sinaRes.quotes) {
+      mergedByCode.set(q.code, q);
+    }
+    const tencentSeen = new Set<string>();
+    for (const q of tencentSeedRes.quotes) {
+      tencentSeen.add(q.code);
+      const prev = mergedByCode.get(q.code);
+      mergedByCode.set(q.code, {
+        ...q,
+        industry: q.industry || prev?.industry || '',
+        concepts: q.concepts || prev?.concepts || '',
+      });
+    }
+
+    // Enrich top Sina gainers missing from Tencent seed batch so volumeRatio is exact.
+    if (sinaRes.ok && sinaRes.quotes.length > 0) {
+      const extraSinaCodes = sinaRes.quotes
+        .filter((q) => !tencentSeen.has(q.code) && !excludeReason(q.code, q.name))
+        .sort((a, b) => b.pct - a.pct)
+        .slice(0, 240)
+        .map((q) => q.code);
+      if (extraSinaCodes.length > 0) {
+        const extraRes = await fetchTencentBatchQuotes(extraSinaCodes, metaByCode);
+        for (const q of extraRes.quotes) {
+          const prev = mergedByCode.get(q.code);
+          mergedByCode.set(q.code, {
+            ...q,
+            industry: q.industry || prev?.industry || '',
+            concepts: q.concepts || prev?.concepts || '',
+          });
+        }
+      }
+    }
+
+    const mergedQuotes = Array.from(mergedByCode.values());
+    if (mergedQuotes.length >= LIVE_MIN_ACTIVE_STOCKS) {
+      const source =
+        sinaRes.ok && tencentSeedRes.ok
+          ? 'sina+qt.gtimg.cn'
+          : tencentSeedRes.ok
+            ? 'qt.gtimg.cn'
+            : 'sina_hq';
+      return { ok: true, source, quotes: mergedQuotes };
+    }
+
+    const fallbackErrors = [
+      clistError,
+      tencentSeedRes.ok ? '' : `tencent:${tencentSeedRes.error ?? 'empty'}`,
+      sinaRes.ok ? '' : `sina:${sinaRes.error ?? 'empty'}`,
+    ]
+      .filter(Boolean)
+      .join('; ');
+
+    return {
+      ok: false,
+      source: clistInCooldown ? 'cooldown_t1_fallback' : 'unavailable',
+      quotes: [],
+      error: fallbackErrors || 'all_quote_sources_unavailable',
+    };
   }
-  return { ok: false, source: 'unavailable', quotes: [], error: lastError };
+
+  return {
+    ok: false,
+    source: clistInCooldown ? 'cooldown_t1_fallback' : 'unavailable',
+    quotes: [],
+    error: clistError || 'unavailable',
+  };
 }
 
 type EastMoneyTopicPoolPayload = {
@@ -332,7 +718,7 @@ async function fetchTopicPool(
       cache: 'no-store',
       headers: { ...REQUEST_HEADERS, referer: 'https://quote.eastmoney.com/' },
     },
-    6_000,
+    getLimitPoolTimeoutMs(),
   );
   if (!response.ok) {
     throw new Error(`http_${response.status}`);
@@ -361,6 +747,15 @@ export async function fetchEastMoneyLimitPools(targetDate: string): Promise<{
   pools: PurgedMarketPools | null;
   error?: string;
 }> {
+  if (Date.now() < limitPoolDisabledUntil) {
+    return {
+      ok: false,
+      source: 'push2ex.eastmoney.com',
+      pools: null,
+      error: 'limit_pool_cooldown_active',
+    };
+  }
+
   try {
     let resolvedDate = targetDate;
     let ztRes = await fetchTopicPool('getTopicZTPool', targetDate.replaceAll('-', ''));
@@ -421,12 +816,16 @@ export async function fetchEastMoneyLimitPools(targetDate: string): Promise<{
       prev: prevEntries,
     });
 
+    limitPoolDisabledUntil = 0;
     return {
       ok: true,
       source: 'push2ex.eastmoney.com',
       pools,
     };
   } catch (error) {
+    if (process.env.QIMEN_COLLECT !== '1') {
+      limitPoolDisabledUntil = Date.now() + UPSTREAM_FAILURE_COOLDOWN_MS;
+    }
     return {
       ok: false,
       source: 'push2ex.eastmoney.com',
@@ -792,7 +1191,7 @@ export async function fetchMultiSourceNews(todayDate: string): Promise<{
         const res = await fetchWithTimeout(
           'https://zhibo.sina.com.cn/api/zhibo/feed?page=1&page_size=50&zhibo_id=152&tag_id=0&dire=f&dpc=1',
           { cache: 'no-store', headers: REQUEST_HEADERS },
-          5_000,
+          NEWS_TIMEOUT_MS,
         );
         if (!res.ok) throw new Error(`http_${res.status}`);
         const json = (await res.json()) as {
@@ -820,7 +1219,7 @@ export async function fetchMultiSourceNews(todayDate: string): Promise<{
         const res = await fetchWithTimeout(
           'https://feed.mix.sina.com.cn/api/roll/get?pageid=155&lid=1686&num=40&page=1',
           { cache: 'no-store', headers: REQUEST_HEADERS },
-          5_000,
+          NEWS_TIMEOUT_MS,
         );
         if (!res.ok) throw new Error(`http_${res.status}`);
         const json = (await res.json()) as {
@@ -857,7 +1256,7 @@ export async function fetchMultiSourceNews(todayDate: string): Promise<{
         const res = await fetchWithTimeout(
           `https://news.cctv.com/2019/07/gaiban/cmsdatainterface/page/china_1.jsonp?_=${Date.now()}`,
           { cache: 'no-store', headers: REQUEST_HEADERS },
-          5_000,
+          NEWS_TIMEOUT_MS,
         );
         if (!res.ok) throw new Error(`http_${res.status}`);
         const raw = (await res.text()).trim();
@@ -887,7 +1286,7 @@ export async function fetchMultiSourceNews(todayDate: string): Promise<{
         const res = await fetchWithTimeout(
           'https://newsapi.eastmoney.com/kuaixun/v1/getlist_102_ajaxResult_50_1_.html',
           { cache: 'no-store', headers: REQUEST_HEADERS },
-          4_000,
+          NEWS_TIMEOUT_MS,
         );
         if (!res.ok) throw new Error(`http_${res.status}`);
         const raw = (await res.text()).trim();
@@ -910,7 +1309,15 @@ export async function fetchMultiSourceNews(todayDate: string): Promise<{
     },
   ];
 
-  const settled = await Promise.allSettled(sourceTasks.map((task) => task.run()));
+  const settled = await Promise.allSettled(
+    sourceTasks.map((task) => {
+      const disabledUntil = newsSourceDisabledUntil.get(task.id) ?? 0;
+      if (Date.now() < disabledUntil) {
+        return Promise.reject(new Error('news_source_cooldown_active'));
+      }
+      return task.run();
+    }),
+  );
   const seen = new Set<string>();
   const news: NewsItem[] = [];
   const sources: NewsSourceStatus[] = [];
@@ -918,15 +1325,21 @@ export async function fetchMultiSourceNews(todayDate: string): Promise<{
   settled.forEach((result, index) => {
     const task = sourceTasks[index]!;
     if (result.status !== 'fulfilled') {
+      const errMsg = result.reason instanceof Error ? result.reason.message : String(result.reason);
+      if (process.env.QIMEN_COLLECT !== '1' && errMsg !== 'news_source_cooldown_active') {
+        newsSourceDisabledUntil.set(task.id, Date.now() + UPSTREAM_FAILURE_COOLDOWN_MS);
+      }
       sources.push({
         id: task.id,
         name: task.name,
         ok: false,
         count: 0,
-        error: result.reason instanceof Error ? result.reason.message : String(result.reason),
+        error: errMsg,
       });
       return;
     }
+
+    newsSourceDisabledUntil.delete(task.id);
 
     let matchedCount = 0;
     result.value.forEach((entry, rowIdx) => {
@@ -961,7 +1374,11 @@ export async function fetchMultiSourceNews(todayDate: string): Promise<{
   return { news, sources };
 }
 
-async function fetchAuxMarketData(todayDate: string, refresh: boolean): Promise<AuxMarketData> {
+async function fetchAuxMarketData(
+  todayDate: string,
+  refresh: boolean,
+  options?: { skipSectorFlow?: boolean },
+): Promise<AuxMarketData> {
   if (!refresh && auxCache && Date.now() < auxCache.expiresAt) {
     return auxCache.value;
   }
@@ -972,7 +1389,13 @@ async function fetchAuxMarketData(todayDate: string, refresh: boolean): Promise<
   const job = (async (): Promise<AuxMarketData> => {
     const [indicesRes, sectorFlowRes, newsRes] = await Promise.all([
       fetchTencentIndicesAndUs(),
-      fetchEastMoneySectorFlows(),
+      options?.skipSectorFlow
+        ? Promise.resolve<{
+            ok: boolean;
+            flows: Record<string, NewsDirectionSectorFlow>;
+            error?: string;
+          }>({ ok: true, flows: {} })
+        : fetchEastMoneySectorFlows(),
       fetchMultiSourceNews(todayDate),
     ]);
 
@@ -992,7 +1415,7 @@ async function fetchAuxMarketData(todayDate: string, refresh: boolean): Promise<
       },
       sectorFlowStatus: {
         ok: sectorFlowRes.ok,
-        source: 'push2dycalc.eastmoney.com',
+        source: options?.skipSectorFlow ? 't1_close_freeze' : 'push2dycalc.eastmoney.com',
         count: Object.keys(sectorFlowRes.flows).length,
         error: sectorFlowRes.error,
       },
@@ -1245,7 +1668,7 @@ function buildCrossRefCandidates(params: {
 function buildSnapshotFromT1Freeze(params: {
   t1: LoadedT1Freeze;
   aux: AuxMarketData;
-  snapshotMode: 't1_frozen' | 't1_fallback';
+  snapshotMode: 'post_close' | 't1_frozen' | 't1_fallback';
   clock: ReturnType<typeof getShanghaiClock>;
   warnings: string[];
   marketQuotesStatus: DragonHeadV2Snapshot['upstreamStatus']['marketQuotes'];
@@ -1278,7 +1701,7 @@ function buildSnapshotFromT1Freeze(params: {
     dragonCandidates,
   });
 
-  // 若实时涨停池在云节点可用（例如 EdgeOne Pages 可直连 push2ex），则用实时涨停/炸板/跌停池刷新 Bv2 情绪条！
+  // 若实时涨停池在云节点可用，则在降级兜底时用实时涨停/炸板/跌停池刷新 Bv2 情绪条！
   const livePools = params.liveLimitPools;
   const effectiveSentiment =
     params.snapshotMode === 't1_fallback' && livePools && livePools.ztN > 0
@@ -1299,8 +1722,14 @@ function buildSnapshotFromT1Freeze(params: {
         })
       : {
           ...packet.sentiment,
-          source: 't1_frozen' as const,
-          sourceLabel: `全站共享 ${packet.asOf} 收盘定格`,
+          source:
+            params.snapshotMode === 'post_close'
+              ? packet.sentiment.source
+              : ('t1_frozen' as const),
+          sourceLabel:
+            params.snapshotMode === 'post_close'
+              ? `全站共享 ${packet.asOf} 官方收盘定格`
+              : `全站共享 ${packet.asOf} 收盘定格`,
         };
 
   // 合并指数：A 股优先采用有价数据（盘前无价时保留 T-1 收盘指数），美股始终用最新隔夜实时！
@@ -1323,15 +1752,24 @@ function buildSnapshotFromT1Freeze(params: {
   const finalPositionUsedPct =
     Math.round(packet.finalPool.reduce((acc, item) => acc + item.positionPct, 0) * 10) / 10;
 
+  const isOfficialClose = params.snapshotMode === 'post_close';
   const isPreMarketFrozen = params.snapshotMode === 't1_frozen';
-  const modeLabel = isPreMarketFrozen ? 'T-1 收盘定格 · 盘前可用' : 'T-1 共享兜底快照';
-  const modeDescription = isPreMarketFrozen
-    ? `当前处于盘前/非交易时段（或已手动切换 T-1 复盘模式），①②⑤ 龙头池与 Bv2 情绪采用全站共享 ${packet.asOf} 收盘定格，并实时叠加最新「☆ 消息评级」与隔夜美股指数。`
-    : `实时行情上游暂不可用，已自动无缝切换至全站共享 ${packet.asOf} 收盘定格并叠加最新消息评级，保障盘前/盘后复盘不中断。`;
+  const degraded = params.snapshotMode === 't1_fallback';
+  const modeLabel = isOfficialClose
+    ? '盘后官方收盘定格'
+    : isPreMarketFrozen
+      ? 'T-1 收盘定格 · 盘前可用'
+      : 'T-1 共享兜底快照';
+  const modeDescription = isOfficialClose
+    ? `当前展示全站共享 ${packet.asOf} 官方收盘定格（覆盖 ${packet.scannedTotal} 只全市场收盘聚合），并实时叠加最新隔夜美股与「☆ 消息评级」，盘后与盘前复盘秒级直出。`
+    : isPreMarketFrozen
+      ? `当前处于盘前/非交易时段（或已手动切换 T-1 复盘模式），①②⑤ 龙头池与 Bv2 情绪采用全站共享 ${packet.asOf} 收盘定格，并实时叠加最新「☆ 消息评级」与隔夜美股指数。`
+      : `实时行情上游暂不可用，已自动无缝切换至全站共享 ${packet.asOf} 收盘定格并叠加最新消息评级，保障盘前/盘后复盘不中断。`;
 
   return {
     version: 'v2',
     snapshotMode: params.snapshotMode,
+    degraded,
     modeLabel,
     modeDescription,
     asOf: packet.asOf,
@@ -1402,6 +1840,7 @@ export async function buildLivePipelinePacket(options?: {
   dailyFeatBudgetMs?: number;
   t1AsOf?: string;
   t1Features?: Record<string, DailyFeatureMetrics>;
+  t1Packet?: PersistedT1FreezePacket | null;
   skipAux?: boolean;
 }): Promise<{
   ok: boolean;
@@ -1415,8 +1854,23 @@ export async function buildLivePipelinePacket(options?: {
   const clock = getShanghaiClock(options?.now ?? new Date());
   const warnings: string[] = [];
 
+  const metaByCode: Record<string, StockQuoteMeta> = {};
+  const seedCodes: string[] = [];
+  if (options?.t1Packet) {
+    for (const s of options.t1Packet.flyPool) {
+      seedCodes.push(s.code);
+      metaByCode[s.code] = {
+        industry: s.industry && s.industry !== '—' ? s.industry : undefined,
+        concepts: s.concepts || undefined,
+      };
+    }
+    for (const s of options.t1Packet.prePool) {
+      seedCodes.push(s.code);
+    }
+  }
+
   const [marketRes, limitRes] = await Promise.all([
-    fetchAllAShareQuotes(),
+    fetchAllAShareQuotes({ seedCodes, metaByCode }),
     fetchEastMoneyLimitPools(clock.date),
   ]);
 
@@ -1433,7 +1887,46 @@ export async function buildLivePipelinePacket(options?: {
     };
   }
 
-  const eligibleQuotes = marketRes.quotes.filter((q) => !excludeReason(q.code, q.name));
+  // When running via Tier 2/3 multi-source quotes, top up any live limit-pool codes
+  // (today's ZT/ZB/DT + yesterday's limit-ups) via Tencent batch so prem & lbc stay exact.
+  let effectiveQuotes = marketRes.quotes;
+  if (
+    marketRes.source !== 'push2dycalc.eastmoney.com' &&
+    limitRes.ok &&
+    limitRes.pools
+  ) {
+    const existingCodes = new Set(effectiveQuotes.map((q) => q.code));
+    const missingPoolCodes: string[] = [];
+    const poolMeta: Record<string, StockQuoteMeta> = { ...metaByCode };
+    for (const dict of [
+      limitRes.pools.pool,
+      limitRes.pools.zbBy,
+      limitRes.pools.dtBy,
+      limitRes.pools.prev,
+    ]) {
+      for (const entry of Object.values(dict)) {
+        if (entry.hybk && !poolMeta[entry.code]?.industry) {
+          poolMeta[entry.code] = {
+            ...poolMeta[entry.code],
+            industry: entry.hybk,
+          };
+        }
+        if (!existingCodes.has(entry.code)) {
+          existingCodes.add(entry.code);
+          missingPoolCodes.push(entry.code);
+        }
+      }
+    }
+    if (missingPoolCodes.length > 0) {
+      const topUp = await fetchTencentBatchQuotes(missingPoolCodes, poolMeta);
+      if (topUp.ok && topUp.quotes.length > 0) {
+        effectiveQuotes = [...effectiveQuotes, ...topUp.quotes];
+        marketRes.quotes = effectiveQuotes;
+      }
+    }
+  }
+
+  const eligibleQuotes = effectiveQuotes.filter((q) => !excludeReason(q.code, q.name));
   const activeCount = eligibleQuotes.filter(
     (q) => q.price > 0 && q.amt > 0 && q.vol > 0,
   ).length;
@@ -1457,14 +1950,14 @@ export async function buildLivePipelinePacket(options?: {
   }
 
   const quotesByCode: Record<string, RawMarketQuote> = {};
-  for (const q of marketRes.quotes) {
+  for (const q of effectiveQuotes) {
     quotesByCode[q.code] = q;
   }
 
   const marketPools =
     limitRes.ok && limitRes.pools
       ? limitRes.pools
-      : estimateLimitPoolsFromQuotes(marketRes.quotes, clock.date);
+      : estimateLimitPoolsFromQuotes(effectiveQuotes, clock.date);
 
   if (!limitRes.ok) {
     warnings.push(
@@ -1494,11 +1987,14 @@ export async function buildLivePipelinePacket(options?: {
     secRank: marketPools.rank,
   });
 
+  const t1AsOf = options?.t1AsOf ?? options?.t1Packet?.asOf;
+  const t1Features = options?.t1Features ?? options?.t1Packet?.dailyFeatures;
+
   // 第一遍先构建 ①② 以确定需要补齐 90 日 K 线特征的核心候选代码（优先 ② 全部）
   const initialPools = buildSignalAndPrePools({
-    quotes: marketRes.quotes,
+    quotes: effectiveQuotes,
     marketPools,
-    dailyFeatures: options?.t1Features ?? {},
+    dailyFeatures: t1Features ?? {},
   });
 
   const candidateCodes = Array.from(
@@ -1512,15 +2008,15 @@ export async function buildLivePipelinePacket(options?: {
     codes: candidateCodes,
     todayDate: clock.date,
     shanghaiHHMM: clock.hhmm,
-    t1AsOf: options?.t1AsOf,
-    t1Features: options?.t1Features,
+    t1AsOf,
+    t1Features,
     maxFetch: options?.maxDailyFeatFetch ?? LIVE_DAILY_FEAT_MAX_FETCH,
     timeBudgetMs: options?.dailyFeatBudgetMs ?? LIVE_DAILY_FEAT_BUDGET_MS,
   });
 
   // 回填日线特征到 ①②
   const { flyPool, prePool, geneGate, activeTradedTotal } = buildSignalAndPrePools({
-    quotes: marketRes.quotes,
+    quotes: effectiveQuotes,
     marketPools,
     dailyFeatures,
   });
@@ -1626,12 +2122,17 @@ export async function getDragonHeadV2Snapshot(options?: {
   }
 
   const job = (async (): Promise<DragonHeadV2Snapshot> => {
-    const clock = getShanghaiClock(options?.now ?? new Date());
-    const t1 = await getSharedT1Freeze({ forceRemoteCheck: refresh });
+    const nowDate = options?.now ?? new Date();
+    const nowMs = nowDate.getTime();
+    const clock = getShanghaiClock(nowDate);
+    const t1 = await getSharedT1Freeze({ forceRemoteCheck: refresh, now: nowDate });
+    const hasT1SectorFlows = Object.keys(t1?.packet.sectorFlows ?? {}).length > 0;
 
-    // 显式请求 T-1 共享收盘定格模式
+    // 1. 显式请求 T-1 共享收盘定格模式
     if (mode === 't1' && t1) {
-      const aux = await fetchAuxMarketData(clock.date, refresh);
+      const aux = await fetchAuxMarketData(clock.date, refresh, {
+        skipSectorFlow: hasT1SectorFlows,
+      });
       const snapshot = buildSnapshotFromT1Freeze({
         t1,
         aux,
@@ -1656,13 +2157,85 @@ export async function getDragonHeadV2Snapshot(options?: {
       return snapshot;
     }
 
-    // 并行拉取实时行情链路与消息/指数/资金流，彻底消除冷启动串行累加耗时
+    // 2. 非交易时段智能模式（盘前 <09:15 / 盘后 >=15:05 / 周末）：
+    //    若全站共享官方收盘定格已覆盖最近一个完整交易日，直接秒级输出并叠加最新指数与消息，
+    //    避免在休市时段盲目访问易被云节点限流的东财全市场接口并误报降级错误！
+    const isWeekday = clock.weekday >= 1 && clock.weekday <= 5;
+    const isPreMarket = isWeekday && clock.hhmm < 915;
+    const isPostCloseOrWeekend = !isWeekday || clock.hhmm >= 1505;
+    const expectedClosedDate = getExpectedCompletedTradingDate(clock);
+
+    if (mode === 'auto' && t1) {
+      if (isPreMarket && t1.packet.asOf < clock.date) {
+        const aux = await fetchAuxMarketData(clock.date, refresh, {
+          skipSectorFlow: hasT1SectorFlows,
+        });
+        const snapshot = buildSnapshotFromT1Freeze({
+          t1,
+          aux,
+          snapshotMode: 't1_frozen',
+          clock,
+          warnings: [],
+          marketQuotesStatus: {
+            ok: true,
+            source: `shared_close_freeze(${t1.source})`,
+            count: t1.packet.scannedTotal,
+          },
+          limitPoolsStatus: {
+            ok: true,
+            source: `shared_close_freeze(${t1.source})`,
+            ztCount: t1.packet.sentiment.ztN,
+          },
+        });
+        snapshotCache.set(cacheKey, {
+          expiresAt: Date.now() + SNAPSHOT_CACHE_TTL_MS,
+          value: snapshot,
+        });
+        return snapshot;
+      }
+
+      if (
+        isPostCloseOrWeekend &&
+        t1.packet.asOf >= expectedClosedDate &&
+        isOfficialPostCloseFreezePacket(t1.packet, nowMs)
+      ) {
+        const aux = await fetchAuxMarketData(clock.date, refresh, {
+          skipSectorFlow: hasT1SectorFlows,
+        });
+        const snapshot = buildSnapshotFromT1Freeze({
+          t1,
+          aux,
+          snapshotMode: 'post_close',
+          clock,
+          warnings: [],
+          marketQuotesStatus: {
+            ok: true,
+            source: `shared_close_freeze(${t1.source})`,
+            count: t1.packet.scannedTotal,
+          },
+          limitPoolsStatus: {
+            ok: true,
+            source: `shared_close_freeze(${t1.source})`,
+            ztCount: t1.packet.sentiment.ztN,
+          },
+        });
+        snapshotCache.set(cacheKey, {
+          expiresAt: Date.now() + SNAPSHOT_CACHE_TTL_MS,
+          value: snapshot,
+        });
+        return snapshot;
+      }
+    }
+
+    // 3. 交易时段 / 当日收盘定格尚未就绪 / 显式 mode=live：
+    //    并行拉取多源高可用实时行情链路与消息/指数/资金流
     const [aux, liveRes] = await Promise.all([
       fetchAuxMarketData(clock.date, refresh),
       buildLivePipelinePacket({
-        now: options?.now,
+        now: nowDate,
         t1AsOf: t1?.packet.asOf,
         t1Features: t1?.packet.dailyFeatures,
+        t1Packet: t1?.packet,
       }),
     ]);
 
@@ -1676,12 +2249,12 @@ export async function getDragonHeadV2Snapshot(options?: {
           aux,
           snapshotMode: fallbackMode,
           clock,
-          warnings: liveRes.warnings,
+          warnings: liveRes.isVolZeroPreMarket ? [] : liveRes.warnings,
           marketQuotesStatus: {
-            ok: liveRes.marketRes.ok,
+            ok: liveRes.isVolZeroPreMarket ? true : liveRes.marketRes.ok,
             source: liveRes.marketRes.source,
             count: liveRes.marketRes.quotes.length,
-            error: liveRes.marketRes.error,
+            error: liveRes.isVolZeroPreMarket ? undefined : liveRes.marketRes.error,
           },
           limitPoolsStatus: {
             ok: liveRes.limitRes.ok,
@@ -1704,13 +2277,23 @@ export async function getDragonHeadV2Snapshot(options?: {
     }
 
     const packet = liveRes.packet;
-    const isWeekday = clock.weekday >= 1 && clock.weekday <= 5;
     const isIntraday = isWeekday && clock.hhmm >= 925 && clock.hhmm < 1500;
+    const isPrimaryFullMarket = liveRes.marketRes.source === 'push2dycalc.eastmoney.com';
     const snapshotMode: DragonHeadV2SnapshotMode = isIntraday ? 'live' : 'post_close';
-    const modeLabel = isIntraday ? '盘中实时聚合' : '盘后实时收盘';
-    const modeDescription = isIntraday
-      ? '服务端实时聚合全市场 5,300+ 行情、东财涨停/炸板/跌停池与多源快讯（45 秒全站共享缓存）。'
-      : `当前展示 ${packet.asOf} 盘后实时收盘全市场聚合结果（可用于盘后复盘与次日盘前预案）。`;
+    const modeLabel = isPrimaryFullMarket
+      ? isIntraday
+        ? '盘中实时聚合'
+        : '盘后实时收盘'
+      : isIntraday
+        ? '盘中多源实时聚合'
+        : '盘后多源实时收盘';
+    const modeDescription = isPrimaryFullMarket
+      ? isIntraday
+        ? '服务端实时聚合全市场 5,300+ 行情、东财涨停/炸板/跌停池与多源快讯（45 秒全站共享缓存）。'
+        : `当前展示 ${packet.asOf} 盘后实时收盘全市场聚合结果（可用于盘后复盘与次日盘前预案）。`
+      : isIntraday
+        ? `服务端通过高可用多源行情链路（${liveRes.marketRes.source}，实时覆盖 ${liveRes.marketRes.quotes.length} 只活跃核心标的）聚合盘中信号与消息评级。`
+        : `当前展示 ${packet.asOf} 盘后多源实时收盘聚合结果（${liveRes.marketRes.source}，覆盖 ${liveRes.marketRes.quotes.length} 只活跃核心标的，可用于盘后复盘与次日盘前预案）。`;
 
     const cnPctByCode: Record<string, number | null> = {};
     for (const q of liveRes.marketRes.quotes) {
@@ -1747,6 +2330,7 @@ export async function getDragonHeadV2Snapshot(options?: {
     const snapshot: DragonHeadV2Snapshot = {
       version: 'v2',
       snapshotMode,
+      degraded: false,
       modeLabel,
       modeDescription,
       asOf: packet.asOf,
