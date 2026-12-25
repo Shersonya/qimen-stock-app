@@ -27,17 +27,18 @@ describe('WorkbenchShell', () => {
     setViewportWidth(1024);
   });
 
-  it('keeps all six routes directly reachable on desktop and marks the current page', () => {
+  it('keeps all seven routes directly reachable on desktop and marks the current page', () => {
     renderInWorkbench(<div />);
 
     const nav = screen.getByTestId('workbench-desktop-nav');
     const links = within(nav).getAllByRole('link');
 
-    expect(links).toHaveLength(6);
+    expect(links).toHaveLength(7);
     expect(links.map((link) => link.getAttribute('href'))).toEqual([
       '/',
       '/screen',
       '/strategy',
+      '/chanlun',
       '/stock-pool',
       '/diagnosis',
       '/settings',
@@ -77,6 +78,10 @@ describe('WorkbenchShell', () => {
     expect(within(stockSelectionMenu).getByRole('menuitem', { name: '策略选股' })).toHaveAttribute(
       'href',
       '/strategy',
+    );
+    expect(within(stockSelectionMenu).getByRole('menuitem', { name: 'A股缠论' })).toHaveAttribute(
+      'href',
+      '/chanlun',
     );
 
     await user.click(within(nav).getByRole('button', { name: '更多' }));

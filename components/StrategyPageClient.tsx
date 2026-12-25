@@ -178,6 +178,7 @@ export function StrategyPageClient({ initialTab, demoMode = false }: StrategyPag
         reviewFlags: item.reviewFlags,
         manualStatus: 'pending',
       },
+      ...(item.chanlunGraft ? { chanlunGraft: item.chanlunGraft } : {}),
     };
   }
 
@@ -259,6 +260,7 @@ export function StrategyPageClient({ initialTab, demoMode = false }: StrategyPag
               demoMode={demoMode}
               onAddAllStocks={(items) => commitPoolStocks(items.map(mapDragonHeadStockToPool))}
               onAddStock={(item) => commitPoolStocks([mapDragonHeadStockToPool(item)])}
+              onPoolSynced={(pool) => setActivePool(pool)}
               poolStockCodes={activePool?.stocks.map((stock) => stock.stockCode)}
             />
           </div>

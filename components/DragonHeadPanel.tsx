@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 
 import { DragonHeadV2View } from '@/components/dragon-head-v2/DragonHeadV2View';
 import type { DragonHeadCandidate } from '@/lib/contracts/dragon-head';
+import type { StockPool } from '@/lib/contracts/strategy';
 
 type DragonHeadPanelProps = {
   demoMode?: boolean;
@@ -11,6 +12,7 @@ type DragonHeadPanelProps = {
   poolStockCodes?: string[];
   onAddStock?: (item: DragonHeadCandidate) => void;
   onAddAllStocks?: (items: DragonHeadCandidate[]) => void;
+  onPoolSynced?: (pool: StockPool) => void;
 };
 
 export function DragonHeadPanel({
@@ -19,6 +21,7 @@ export function DragonHeadPanel({
   poolStockCodes = [],
   onAddStock,
   onAddAllStocks,
+  onPoolSynced,
 }: DragonHeadPanelProps) {
   const poolCodeSet = useMemo(() => new Set(poolStockCodes), [poolStockCodes]);
 
@@ -31,7 +34,7 @@ export function DragonHeadPanel({
             龙头博弈原生融合版（盘前 / 盘后复盘）
           </h3>
           <p className="mt-3 max-w-3xl text-sm text-[var(--text-secondary)]">
-            内置 Bv2 情绪温度、①飞龙潜渊 → ⑤飞龙在天五级漏斗、☆消息评级与 6 年纪律台账，服务端多源实时聚合 + 全站共享收盘定格，双主题手机自适应并一键打通奇门诊断与股票池。
+            内置 Bv2 情绪温度、①飞龙潜渊 → ⑤飞龙在天五级漏斗、☆消息评级与 6 年纪律台账，服务端多源实时聚合 + 全站共享收盘定格，双主题手机自适应并一键打通奇门诊断、A股缠论与股票池自动同步。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -47,6 +50,7 @@ export function DragonHeadPanel({
       <DragonHeadV2View
         onAddAllStocks={(items) => onAddAllStocks?.(items)}
         onAddStock={(item) => onAddStock?.(item)}
+        onPoolSynced={onPoolSynced}
         poolCodeSet={poolCodeSet}
       />
     </article>

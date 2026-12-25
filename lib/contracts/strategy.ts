@@ -11,6 +11,7 @@ import type {
   DragonHeadMonitorRequest,
   DragonHeadMonitorResponse,
 } from '@/lib/contracts/dragon-head';
+import type { ChanlunGraftTag } from '@/lib/contracts/dragon-head-v2';
 import type { TdxScanResult } from '@/lib/tdx/types';
 
 export const MAX_BATCH_DIAGNOSIS_STOCKS = 10;
@@ -129,13 +130,15 @@ export type PoolStock = {
   stockCode: string;
   stockName: string;
   market: Market;
-  addReason: 'limit_up' | 'tdx_signal' | 'dragon_head' | 'manual';
+  addReason: 'limit_up' | 'tdx_signal' | 'dragon_head' | 'dragon_chanlun_auto' | 'manual';
   addDate: string;
+  addedAsOf?: string;
   addSource?: string;
   limitUpCount?: number;
   tdxSignalType?: 'meiZhu' | 'meiYangYang' | 'both';
   dragonHeadTags?: string[];
   dragonHeadReview?: DragonHeadPoolReview;
+  chanlunGraft?: ChanlunGraftTag | null;
   diagnosisResult?: PoolStockDiagnosis;
 };
 

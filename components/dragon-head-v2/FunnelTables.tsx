@@ -50,6 +50,13 @@ function PoolActionButtons({
     <div className="inline-flex items-center gap-1.5">
       <Link
         className={`rounded-md border font-medium ${compact ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1 text-xs'}`}
+        href={`/chanlun?code=${code}&from=/strategy`}
+        style={{ background: 'var(--lift)', borderColor: 'var(--stroke)', color: 'var(--gold)' }}
+      >
+        缠论图
+      </Link>
+      <Link
+        className={`rounded-md border font-medium ${compact ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1 text-xs'}`}
         href={`/diagnosis/${code}?from=/strategy`}
         style={{ background: 'var(--lift)', borderColor: 'var(--stroke)', color: 'var(--jade)' }}
       >
@@ -146,6 +153,7 @@ export function SignalOrPreTab({
                     extraTags: [item.tierLabel, item.sigLabel],
                     score: item.geneScore,
                     lbc: item.lbc,
+                    chanlunGraft: item.chanlunGraft,
                   }),
                 ),
                 `${stageTag} Top ${batchLimit}`,

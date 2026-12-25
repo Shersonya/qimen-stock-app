@@ -16,6 +16,10 @@ type SentimentRibbonProps = {
   isRefreshing: boolean;
   onChangeMode: (nextMode: 'auto' | 't1') => void;
   onRefresh: () => void;
+  autoSyncEnabled?: boolean;
+  onToggleAutoSync?: () => void;
+  onSyncNow?: () => void;
+  autoSyncSummary?: string | null;
 };
 
 export function SentimentRibbon({
@@ -24,6 +28,10 @@ export function SentimentRibbon({
   isRefreshing,
   onChangeMode,
   onRefresh,
+  autoSyncEnabled,
+  onToggleAutoSync,
+  onSyncNow,
+  autoSyncSummary,
 }: SentimentRibbonProps) {
   const { sentiment, marketBreadthThrottle, indices, warnings } = snapshot;
   const tone = phaseTone(sentiment.phase);
@@ -126,8 +134,55 @@ export function SentimentRibbon({
             <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
             {isRefreshing ? '刷新中…' : '刷新'}
           </button>
+
+          {typeof autoSyncEnabled === 'boolean' && onToggleAutoSync ? (
+            <button
+              aria-pressed={autoSyncEnabled}
+              className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors"
+              data-testid="dragon-auto-sync-toggle"
+              onClick={onToggleAutoSync}
+              style={
+                autoSyncEnabled
+                  ? { background: 'var(--tint)', borderColor: 'var(--jade)', color: 'var(--jade)' }
+                  : { background: 'var(--lift)', borderColor: 'var(--stroke)', color: 'var(--text-muted)' }
+              }
+              type="button"
+            >
+              <span>龙头×缠论自动入池：{autoSyncEnabled ? '已开启' : '已暂停'}</span>
+            </button>
+          ) : null}
+
+          {onSyncNow ? (
+            <button
+              className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-opacity"
+              data-testid="dragon-sync-now-btn"
+              onClick={onSyncNow}
+              style={{
+                background: 'color-mix(in srgb, var(--gold) 14%, transparent)',
+                borderColor: 'color-mix(in srgb, var(--gold) 50%, var(--stroke))',
+                color: 'var(--gold)',
+              }}
+              type="button"
+            >
+              立即同步今日精选
+            </button>
+          ) : null}
         </div>
       </div>
+
+      {autoSyncSummary ? (
+        <div
+          className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-[11px]"
+          data-testid="dragon-auto-sync-status"
+          style={{
+            background: 'var(--lift)',
+            borderColor: 'var(--stroke)',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          <span>{autoSyncSummary}</span>
+        </div>
+      ) : null}
 
       {/* Main Bv2 Sentiment Score + Phase + Breadth Metrics */}
       <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1.9fr)]">

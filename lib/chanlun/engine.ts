@@ -2195,16 +2195,32 @@ export function getAShareLimitPct(code: string): number {
   return 10;
 }
 
-function isLimitUpClose(close: number, prevClose: number, limitPct: number): boolean {
+export function isAShareLimitUpClose(
+  close: number,
+  prevClose: number,
+  limitPct: number,
+): boolean {
   if (!(close > 0) || !(prevClose > 0)) return false;
   const pennyZt = Math.round(prevClose * (100 + limitPct)) / 100;
   return close >= pennyZt - 0.015 || close >= prevClose * (1 + (limitPct / 100) * 0.995);
 }
 
-function isLimitDownClose(close: number, prevClose: number, limitPct: number): boolean {
+export function isAShareLimitDownClose(
+  close: number,
+  prevClose: number,
+  limitPct: number,
+): boolean {
   if (!(close > 0) || !(prevClose > 0)) return false;
   const pennyDt = Math.round(prevClose * (100 - limitPct)) / 100;
   return close <= pennyDt + 0.015 || close <= prevClose * (1 - (limitPct / 100) * 0.995);
+}
+
+function isLimitUpClose(close: number, prevClose: number, limitPct: number): boolean {
+  return isAShareLimitUpClose(close, prevClose, limitPct);
+}
+
+function isLimitDownClose(close: number, prevClose: number, limitPct: number): boolean {
+  return isAShareLimitDownClose(close, prevClose, limitPct);
 }
 
 function computeSmaSeries(values: number[], period: number): Array<number | null> {
@@ -2621,4 +2637,757 @@ export function evaluateAShareChanlunGraftSeries(
     out[t] = evaluateAShareChanlunGraft(bars.slice(0, t + 1), code, options);
   }
   return out;
+}
+
+/* ============ Full Causal Chart Geometry & Series Export ============ */
+
+export type AShareChanlunChartBar = {
+  idx: number;
+  tradeDate: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  pctChg: number;
+  ma10: number | null;
+  ma20: number | null;
+  ma50: number | null;
+  atr14: number | null;
+  isLimitUp: boolean;
+  isLimitDown: boolean;
+};
+
+export type ChanlunBiVertex = {
+  idx: number;
+  date: string;
+  price: number;
+  dir: 'top' | 'bottom';
+  isSure: boolean;
+};
+
+export type AShareChanlunZhongshuBox = {
+  startIdx: number;
+  endIdx: number;
+  startDate: string;
+  endDate: string;
+  zg: number;
+  zd: number;
+  gg: number;
+  dd: number;
+  biCount: number;
+  isSure: boolean;
+  isCombined: boolean;
+};
+
+export type AShareChanlunSignalKind =
+  | ChanlunBspType
+  | 'first_yin_pullback'
+  | 'zg_breakout'
+  | 'donchian_20d'
+  | 'sell_1'
+  | 'sell_1p'
+  | 'sell_2'
+  | 'sell_2s'
+  | 'sell_3a'
+  | 'sell_3b';
+
+export type AShareChanlunSignal = {
+  idx: number;
+  pivotIdx: number;
+  date: string;
+  pivotDate: string;
+  kind: AShareChanlunSignalKind;
+  side: 'buy' | 'sell';
+  label: string;
+  price: number;
+  closePx: number;
+  pivotStopPx: number | null;
+  structuralStopPx: number | null;
+  trendDefensePx: number | null;
+  stopWidthPct: number | null;
+};
+
+export type AShareChanlunCausalBarState = {
+  idx: number;
+  date: string;
+  close: number;
+  ma10: number | null;
+  ma20: number | null;
+  ma50: number | null;
+  atr14: number | null;
+  isLimitUp: boolean;
+  isLimitDown: boolean;
+  lastSureLowPx: number | null;
+  zgLevel: number | null;
+  zdLevel: number | null;
+  necklineLevel: number | null;
+  trendDefensePx: number | null;
+  buySignals: AShareChanlunSignal[];
+  sellSignals: AShareChanlunSignal[];
+};
+
+export type AShareChanlunSeriesAnalysis = {
+  code: string;
+  limitPct: number;
+  bars: AShareChanlunChartBar[];
+  bis: ChanlunBiVertex[];
+  strokes: ChanlunStroke[];
+  formingStroke: ChanlunStroke | null;
+  zhongshus: AShareChanlunZhongshuBox[];
+  tlUp: ChanlunTrendline | null;
+  tlDn: ChanlunTrendline | null;
+  neckline: ChanlunNeckline | null;
+  signals: AShareChanlunSignal[];
+  dailyStates: AShareChanlunCausalBarState[];
+  latestGraft: AShareChanlunGraftEvaluation;
+  stats: {
+    rawBars: number;
+    mergedBars: number;
+    sureStrokes: number;
+    zhongshusCount: number;
+    buySignalsCount: number;
+    sellSignalsCount: number;
+    limitUpDays: number;
+    limitDownDays: number;
+  };
+};
+
+function formatSellLabel(type: ChanlunBspType): string {
+  switch (type) {
+    case '3b':
+      return '三卖(3b)';
+    case '3a':
+      return '三卖(3a)';
+    case '2s':
+      return '类二卖';
+    case '2':
+      return '二卖';
+    case '1p':
+      return '盘背一卖';
+    case '1':
+    default:
+      return '一卖';
+  }
+}
+
+function buildBiVertices(
+  strokes: ChanlunStroke[],
+  formingStroke: ChanlunStroke | null,
+): ChanlunBiVertex[] {
+  const all = formingStroke ? [...strokes, formingStroke] : [...strokes];
+  if (all.length === 0) return [];
+
+  const first = all[0]!;
+  const vertices: ChanlunBiVertex[] = [
+    {
+      idx: first.x1,
+      date: first.startDate,
+      price: round4(first.y1),
+      dir: first.dir === 'up' ? 'bottom' : 'top',
+      isSure: first.isSure,
+    },
+  ];
+
+  for (const st of all) {
+    vertices.push({
+      idx: st.x2,
+      date: st.endDate,
+      price: round4(st.y2),
+      dir: st.dir === 'up' ? 'top' : 'bottom',
+      isSure: st.isSure,
+    });
+  }
+
+  return vertices;
+}
+
+/**
+ * Strictly causal full-series A-share Chanlun analyzer.
+ *
+ * Streams K-line inclusion and Old-Bi state forward 1 bar at a time (0..n-1) without
+ * ever peeking past bar `t`, guaranteeing bit-exact physical prefix-truncation invariance
+ * for every emitted signal, stop level, defense level, and daily state.
+ */
+export function analyzeAShareChanlunSeries(
+  rawBars: readonly ChanlunBarInput[],
+  code: string,
+  options: { configOverrides?: Partial<ChanlunConfig> } = {},
+): AShareChanlunSeriesAnalysis {
+  const limitPct = getAShareLimitPct(code);
+  const cfg: ChanlunConfig = options.configOverrides
+    ? { ...DEFAULT_CHANLUN_CONFIG, ...options.configOverrides }
+    : DEFAULT_CHANLUN_CONFIG;
+
+  if (!Array.isArray(rawBars) || rawBars.length === 0) {
+    return {
+      code,
+      limitPct,
+      bars: [],
+      bis: [],
+      strokes: [],
+      formingStroke: null,
+      zhongshus: [],
+      tlUp: null,
+      tlDn: null,
+      neckline: null,
+      signals: [],
+      dailyStates: [],
+      latestGraft: evaluateAShareChanlunGraft([], code),
+      stats: {
+        rawBars: 0,
+        mergedBars: 0,
+        sureStrokes: 0,
+        zhongshusCount: 0,
+        buySignalsCount: 0,
+        sellSignalsCount: 0,
+        limitUpDays: 0,
+        limitDownDays: 0,
+      },
+    };
+  }
+
+  const units = rawBars.map((b, i) => normalizeBar(b, i));
+  const n = units.length;
+  computeUnitMacd(units);
+
+  const closes = units.map((u) => u.c);
+  const ma10Arr = computeSmaSeries(closes, 10);
+  const ma20Arr = computeSmaSeries(closes, 20);
+  const ma50Arr = computeSmaSeries(closes, 50);
+  const atr14Arr = computeAtrSeries(units, 14);
+
+  const bars: AShareChanlunChartBar[] = new Array(n);
+  let limitUpDays = 0;
+  let limitDownDays = 0;
+
+  for (let i = 0; i < n; i += 1) {
+    const u = units[i]!;
+    const prevC = i > 0 ? units[i - 1]!.c : u.o;
+    const pctChg = prevC > 0 ? round2(((u.c - prevC) / prevC) * 100) : 0;
+    const isLimitUp = i > 0 ? isAShareLimitUpClose(u.c, prevC, limitPct) : false;
+    const isLimitDown = i > 0 ? isAShareLimitDownClose(u.c, prevC, limitPct) : false;
+    if (isLimitUp) limitUpDays += 1;
+    if (isLimitDown) limitDownDays += 1;
+
+    bars[i] = {
+      idx: i,
+      tradeDate: u.d,
+      open: u.o,
+      high: u.h,
+      low: u.l,
+      close: u.c,
+      volume: u.v,
+      pctChg,
+      ma10: ma10Arr[i] != null ? round2(ma10Arr[i]!) : null,
+      ma20: ma20Arr[i] != null ? round2(ma20Arr[i]!) : null,
+      ma50: ma50Arr[i] != null ? round2(ma50Arr[i]!) : null,
+      atr14: atr14Arr[i] != null ? round2(atr14Arr[i]!) : null,
+      isLimitUp,
+      isLimitDown,
+    };
+  }
+
+  const klcList: MergedKLine[] = [];
+  const biListObj = new BiList(cfg);
+  const emittedStructuralKeys = new Set<string>();
+  const allSignals: AShareChanlunSignal[] = [];
+  const dailyStates: AShareChanlunCausalBarState[] = new Array(n);
+
+  let finalStrokes: ChanlunStroke[] = [];
+  let finalFormingStroke: ChanlunStroke | null = null;
+  let finalZhongshus: AShareChanlunZhongshuBox[] = [];
+  let finalTlUp: ChanlunTrendline | null = null;
+  let finalTlDn: ChanlunTrendline | null = null;
+  let finalNeckline: ChanlunNeckline | null = null;
+
+  for (let t = 0; t < n; t += 1) {
+    const klu = units[t]!;
+
+    // Restore exact pre-virtual state before consuming bar `t`
+    biListObj.deleteVirtualBi();
+
+    if (klcList.length === 0) {
+      klcList.push(new MergedKLine(klu, 0, DIR_UP));
+    } else {
+      const lastKlc = klcList[klcList.length - 1]!;
+      const dir = lastKlc.tryAdd(klu, { bindKlc: true });
+      if (dir !== KLINE_COMBINE) {
+        const nextDir = dir === DIR_DOWN ? DIR_DOWN : DIR_UP;
+        const nextKlc = new MergedKLine(klu, klcList.length, nextDir);
+        lastKlc.next = nextKlc;
+        nextKlc.pre = lastKlc;
+        klcList.push(nextKlc);
+        if (klcList.length >= 3) {
+          klcList[klcList.length - 2]!.updateFx(
+            klcList[klcList.length - 3]!,
+            klcList[klcList.length - 1]!,
+          );
+        }
+        if (klcList.length >= 2) {
+          biListObj.updateBiSure(klcList[klcList.length - 2]!);
+        }
+      }
+    }
+
+    if (klcList.length > 0) {
+      biListObj.tryAddVirtualBi(klcList[klcList.length - 1]!);
+    }
+
+    const allBis = biListObj.list;
+    for (let biI = 0; biI < allBis.length; biI += 1) {
+      const bi = allBis[biI]!;
+      bi.segIdx = null;
+      bi.parentSeg = null;
+      bi.bsp = null;
+    }
+
+    const prefixUnits = units.slice(0, t + 1);
+    const shouldEvalStructure = t >= 4 && allBis.length > 0;
+    const segList = shouldEvalStructure ? buildSegments(allBis) : [];
+    const zsList = shouldEvalStructure ? buildZhongshus(allBis, segList, cfg) : [];
+    const markers = shouldEvalStructure
+      ? buildBsPoints(allBis, segList, prefixUnits, cfg, zsList)
+      : [];
+
+    const strokesAtT: ChanlunStroke[] = [];
+    let formingAtT: ChanlunStroke | null = null;
+    for (let biI = 0; biI < allBis.length; biI += 1) {
+      const bi = allBis[biI]!;
+      const sKlu = bi.getBeginKlu();
+      const eKlu = bi.getEndKlu();
+      const dir: 'up' | 'down' = bi.isUp() ? 'up' : 'down';
+      const rec: ChanlunStroke = {
+        x1: sKlu.idx,
+        y1: dir === 'up' ? prefixUnits[sKlu.idx]!.l : prefixUnits[sKlu.idx]!.h,
+        x2: eKlu.idx,
+        y2: dir === 'up' ? prefixUnits[eKlu.idx]!.h : prefixUnits[eKlu.idx]!.l,
+        startDate: prefixUnits[sKlu.idx]!.d,
+        endDate: prefixUnits[eKlu.idx]!.d,
+        dir,
+        isSure: bi.isSure,
+        klcSpan: bi.endKlc.idx - bi.beginKlc.idx + 1,
+        biIdx: bi.idx,
+      };
+      if (bi.isSure) strokesAtT.push(rec);
+      else formingAtT = rec;
+    }
+
+    if (!formingAtT && strokesAtT.length > 0) {
+      const lastSure = strokesAtT[strokesAtT.length - 1]!;
+      const tailCount = t - lastSure.x2;
+      if (tailCount >= 2) {
+        if (lastSure.dir === 'up') {
+          let minIdx = -1;
+          let minLow = lastSure.y2;
+          for (let k = lastSure.x2 + 1; k <= t; k += 1) {
+            if (prefixUnits[k]!.l < minLow) {
+              minLow = prefixUnits[k]!.l;
+              minIdx = k;
+            }
+          }
+          if (minIdx > lastSure.x2) {
+            formingAtT = {
+              x1: lastSure.x2,
+              y1: lastSure.y2,
+              x2: minIdx,
+              y2: prefixUnits[minIdx]!.l,
+              startDate: prefixUnits[lastSure.x2]!.d,
+              endDate: prefixUnits[minIdx]!.d,
+              dir: 'down',
+              isSure: false,
+              isLiveTail: true,
+            };
+          }
+        } else {
+          let maxIdx = -1;
+          let maxHigh = lastSure.y2;
+          for (let k = lastSure.x2 + 1; k <= t; k += 1) {
+            if (prefixUnits[k]!.h > maxHigh) {
+              maxHigh = prefixUnits[k]!.h;
+              maxIdx = k;
+            }
+          }
+          if (maxIdx > lastSure.x2) {
+            formingAtT = {
+              x1: lastSure.x2,
+              y1: lastSure.y2,
+              x2: maxIdx,
+              y2: prefixUnits[maxIdx]!.h,
+              startDate: prefixUnits[lastSure.x2]!.d,
+              endDate: prefixUnits[maxIdx]!.d,
+              dir: 'up',
+              isSure: false,
+              isLiveTail: true,
+            };
+          }
+        }
+      }
+    }
+
+    const zhongshusAtT: AShareChanlunZhongshuBox[] = zsList
+      .filter((zs) => zs.high > zs.low && zs.end.idx > zs.begin.idx && zs.biList.length >= 3)
+      .map((zs) => ({
+        startIdx: zs.begin.idx,
+        endIdx: zs.end.idx,
+        startDate: prefixUnits[zs.begin.idx]?.d ?? '',
+        endDate: prefixUnits[zs.end.idx]?.d ?? '',
+        zd: round4(zs.low),
+        zg: round4(zs.high),
+        dd: round4(zs.peakLow),
+        gg: round4(zs.peakHigh),
+        biCount: zs.biList.length,
+        isSure: zs.isSure,
+        isCombined: zs.isCombined,
+      }));
+
+    const { tlUp, tlDn, neckline } = computeLockedTrendlines(prefixUnits, strokesAtT);
+
+    // Causal defense & support levels at bar `t`
+    const ma10 = ma10Arr[t] ?? null;
+    const ma20 = ma20Arr[t] ?? null;
+    const ma20Prev5 = t >= 5 ? (ma20Arr[t - 5] ?? null) : null;
+    const ma50 = ma50Arr[t] ?? null;
+    const atr14 = atr14Arr[t] ?? null;
+    const barAtT = bars[t]!;
+    const prevUnit = t > 0 ? units[t - 1]! : null;
+
+    let lastSureLowPx: number | null = null;
+    for (let k = strokesAtT.length - 1; k >= 0; k -= 1) {
+      const st = strokesAtT[k]!;
+      if (st.dir === 'down' && st.isSure) {
+        lastSureLowPx = st.y2;
+        break;
+      }
+    }
+
+    const lastZs = zhongshusAtT.length > 0 ? zhongshusAtT[zhongshusAtT.length - 1]! : null;
+    const zgLevel = lastZs && lastZs.zg > 0 ? round2(lastZs.zg) : null;
+    const zdLevel = lastZs && lastZs.zd > 0 ? round2(lastZs.zd) : null;
+    const necklineLevel = neckline && neckline.y > 0 ? round2(neckline.y) : null;
+
+    let peakClose20 = klu.c;
+    for (let k = Math.max(0, t - 19); k <= t; k += 1) {
+      if (units[k]!.c > peakClose20) peakClose20 = units[k]!.c;
+    }
+    const defenseCandidates: number[] = [];
+    if (ma20 !== null && ma20 > 0 && ma20 < klu.c) defenseCandidates.push(ma20);
+    if (lastSureLowPx !== null && lastSureLowPx > 0 && lastSureLowPx < klu.c * 0.98) {
+      defenseCandidates.push(lastSureLowPx * 0.99);
+    }
+    if (atr14 !== null && atr14 > 0) {
+      const atrDef = peakClose20 - 3.0 * atr14;
+      if (atrDef > 0 && atrDef < klu.c) defenseCandidates.push(atrDef);
+    }
+    const trendDefensePx =
+      defenseCandidates.length > 0
+        ? round2(Math.max(...defenseCandidates))
+        : ma20 !== null && ma20 > 0
+          ? round2(ma20)
+          : null;
+
+    let low10 = Infinity;
+    for (let k = Math.max(0, t - 10); k <= t; k += 1) {
+      if (units[k]!.l < low10) low10 = units[k]!.l;
+    }
+
+    const buySignalsAtT: AShareChanlunSignal[] = [];
+    const sellSignalsAtT: AShareChanlunSignal[] = [];
+
+    // 1) Newly confirmed structural Chanlun buy/sell markers at bar `t`
+    for (let mi = 0; mi < markers.length; mi += 1) {
+      const mk = markers[mi]!;
+      if (!mk.isSure) continue;
+      const key = `${mk.isBuy ? 'B' : 'S'}:${mk.idx}:${mk.type}`;
+      if (emittedStructuralKeys.has(key)) continue;
+      emittedStructuralKeys.add(key);
+
+      if (mk.isBuy) {
+        if (!mk.intact) continue;
+        const pivotStopRaw = Math.max(mk.invalidationPx, mk.price * 0.995);
+        const pivotStopPx =
+          pivotStopRaw > 0 && pivotStopRaw < klu.c
+            ? round2(pivotStopRaw)
+            : lastSureLowPx && lastSureLowPx < klu.c
+              ? round2(lastSureLowPx * 0.995)
+              : null;
+        const structuralStopPx =
+          mk.invalidationPx > 0 && mk.invalidationPx < klu.c
+            ? round2(mk.invalidationPx)
+            : pivotStopPx;
+        const stopWidthPct =
+          pivotStopPx !== null && klu.c > 0
+            ? round2(((klu.c - pivotStopPx) / klu.c) * 100)
+            : null;
+        const sig: AShareChanlunSignal = {
+          idx: t,
+          pivotIdx: mk.idx,
+          date: klu.d,
+          pivotDate: mk.date,
+          kind: mk.type,
+          side: 'buy',
+          label: formatChanlunBuyLabel(mk.type),
+          price: round2(mk.price),
+          closePx: round2(klu.c),
+          pivotStopPx,
+          structuralStopPx,
+          trendDefensePx,
+          stopWidthPct,
+        };
+        buySignalsAtT.push(sig);
+        allSignals.push(sig);
+      } else {
+        const sellKind = `sell_${mk.type}` as AShareChanlunSignalKind;
+        const sig: AShareChanlunSignal = {
+          idx: t,
+          pivotIdx: mk.idx,
+          date: klu.d,
+          pivotDate: mk.date,
+          kind: sellKind,
+          side: 'sell',
+          label: formatSellLabel(mk.type),
+          price: round2(mk.price),
+          closePx: round2(klu.c),
+          pivotStopPx: null,
+          structuralStopPx: null,
+          trendDefensePx,
+          stopWidthPct: null,
+        };
+        sellSignalsAtT.push(sig);
+        allSignals.push(sig);
+      }
+    }
+
+    // 2) Causal A-share tactical launch signals at bar `t`:
+    //    - 缩量首阴回踩 (first_yin_pullback)
+    //    - ZG / 颈线突破 (zg_breakout)
+    //    - 20D 放量突破 (donchian_20d)
+    if (t >= 20 && prevUnit) {
+      let prev20High = -Infinity;
+      let sumVol20 = 0;
+      for (let k = t - 20; k < t; k += 1) {
+        if (units[k]!.h > prev20High) prev20High = units[k]!.h;
+        sumVol20 += units[k]!.v;
+      }
+      const avgVol20 = sumVol20 / 20;
+
+      // 2a. 缩量首阴回踩
+      if (ma10 !== null && ma20 !== null && !barAtT.isLimitDown) {
+        const surgeMinPct = limitPct * 0.65;
+        let hasGene10 = false;
+        for (let k = Math.max(1, t - 10); k < t; k += 1) {
+          const bk = units[k]!;
+          const pk = units[k - 1]!;
+          const dayPct = pk.c > 0 ? ((bk.c / pk.c) - 1) * 100 : 0;
+          if (
+            isAShareLimitUpClose(bk.c, pk.c, limitPct) ||
+            (dayPct >= surgeMinPct && (avgVol20 <= 0 || bk.v >= 1.35 * avgVol20))
+          ) {
+            hasGene10 = true;
+            break;
+          }
+        }
+        if (hasGene10) {
+          let surgeIdx = -1;
+          for (let k = t - 1; k >= Math.max(1, t - 4); k -= 1) {
+            const bk = units[k]!;
+            const pk = units[k - 1]!;
+            const dayPct = pk.c > 0 ? ((bk.c / pk.c) - 1) * 100 : 0;
+            if (
+              isAShareLimitUpClose(bk.c, pk.c, limitPct) ||
+              (dayPct >= surgeMinPct && (avgVol20 <= 0 || bk.v >= 1.35 * avgVol20))
+            ) {
+              surgeIdx = k;
+              break;
+            }
+          }
+          if (surgeIdx >= 0) {
+            const surgeBar = units[surgeIdx]!;
+            let priorYin = false;
+            for (let k = surgeIdx + 1; k < t; k += 1) {
+              if (units[k]!.c < units[k]!.o || units[k]!.c < units[k - 1]!.c) {
+                priorYin = true;
+                break;
+              }
+            }
+            const isYinPullback = klu.c < klu.o || klu.c < prevUnit.c;
+            const shrinkingVol =
+              surgeBar.v > 0 &&
+              prevUnit.v > 0 &&
+              klu.v > 0 &&
+              klu.v < surgeBar.v * 0.85 &&
+              klu.v < prevUnit.v;
+            const supportFloor =
+              lastSureLowPx !== null && lastSureLowPx < klu.c
+                ? Math.min(ma10, lastSureLowPx)
+                : ma10;
+            const holdsSupport =
+              klu.c >= supportFloor &&
+              klu.c > ma20 &&
+              klu.l >= surgeBar.o * 0.97 &&
+              klu.c >= surgeBar.c * 0.92;
+
+            if (!priorYin && isYinPullback && shrinkingVol && holdsSupport) {
+              const anchorLow = Math.min(klu.l, surgeBar.l);
+              const rawStop =
+                atr14 !== null
+                  ? Math.max(anchorLow * 0.99, low10 * 0.99, klu.c - 2.5 * atr14)
+                  : Math.max(anchorLow * 0.99, low10 * 0.99);
+              const clamped = Math.min(rawStop, klu.c * 0.985);
+              const pivotStopPx = clamped > 0 && clamped < klu.c ? round2(clamped) : null;
+              const stopWidthPct =
+                pivotStopPx !== null && klu.c > 0
+                  ? round2(((klu.c - pivotStopPx) / klu.c) * 100)
+                  : null;
+              const sig: AShareChanlunSignal = {
+                idx: t,
+                pivotIdx: t,
+                date: klu.d,
+                pivotDate: klu.d,
+                kind: 'first_yin_pullback',
+                side: 'buy',
+                label: '缩量首阴',
+                price: round2(klu.l),
+                closePx: round2(klu.c),
+                pivotStopPx,
+                structuralStopPx:
+                  lastSureLowPx && lastSureLowPx < klu.c
+                    ? round2(lastSureLowPx * 0.995)
+                    : pivotStopPx,
+                trendDefensePx,
+                stopWidthPct,
+              };
+              buySignalsAtT.push(sig);
+              allSignals.push(sig);
+            }
+          }
+        }
+      }
+
+      // 2b. ZG / 颈线 / 20D 放量突破
+      if (ma20 !== null && ma20Prev5 !== null && prev20High > 0) {
+        const ma20Rising = ma20 > ma20Prev5;
+        const ma50Ok = ma50 !== null ? klu.c > ma50 : true;
+        const bullishCandle = klu.c > klu.o;
+        const volConfirm = avgVol20 <= 0 || klu.v >= 1.15 * avgVol20;
+
+        if (klu.c > ma20 && ma20Rising && ma50Ok && bullishCandle && volConfirm) {
+          const brokeZg =
+            lastZs !== null &&
+            lastZs.zg > 0 &&
+            prevUnit.c <= lastZs.zg &&
+            klu.c > lastZs.zg &&
+            klu.c >= prev20High * 0.95;
+          const brokeNeck =
+            neckline !== null &&
+            neckline.y > 0 &&
+            prevUnit.c <= neckline.y &&
+            klu.c > neckline.y &&
+            klu.c >= prev20High * 0.97;
+          const broke20d = prevUnit.c <= prev20High && klu.c > prev20High;
+
+          if (brokeZg || brokeNeck || broke20d) {
+            const rawStop =
+              atr14 !== null
+                ? Math.max(low10 * 0.99, klu.c - 2.5 * atr14)
+                : low10 * 0.99;
+            const clamped = Math.min(rawStop, klu.c * 0.985);
+            const pivotStopPx = clamped > 0 && clamped < klu.c ? round2(clamped) : null;
+            const structuralStopPx =
+              brokeZg && lastZs && lastZs.zd < klu.c
+                ? round2(lastZs.zd * 0.995)
+                : lastSureLowPx && lastSureLowPx < klu.c
+                  ? round2(lastSureLowPx * 0.995)
+                  : pivotStopPx;
+            const stopWidthPct =
+              pivotStopPx !== null && klu.c > 0
+                ? round2(((klu.c - pivotStopPx) / klu.c) * 100)
+                : null;
+            const kind: AShareChanlunSignalKind =
+              brokeZg || brokeNeck ? 'zg_breakout' : 'donchian_20d';
+            const label = brokeZg ? 'ZG突破' : brokeNeck ? '颈线突破' : '20D放量突破';
+            const sig: AShareChanlunSignal = {
+              idx: t,
+              pivotIdx: t,
+              date: klu.d,
+              pivotDate: klu.d,
+              kind,
+              side: 'buy',
+              label,
+              price: round2(klu.c),
+              closePx: round2(klu.c),
+              pivotStopPx,
+              structuralStopPx,
+              trendDefensePx,
+              stopWidthPct,
+            };
+            buySignalsAtT.push(sig);
+            allSignals.push(sig);
+          }
+        }
+      }
+    }
+
+    dailyStates[t] = {
+      idx: t,
+      date: klu.d,
+      close: round2(klu.c),
+      ma10: barAtT.ma10,
+      ma20: barAtT.ma20,
+      ma50: barAtT.ma50,
+      atr14: barAtT.atr14,
+      isLimitUp: barAtT.isLimitUp,
+      isLimitDown: barAtT.isLimitDown,
+      lastSureLowPx: lastSureLowPx !== null ? round2(lastSureLowPx) : null,
+      zgLevel,
+      zdLevel,
+      necklineLevel,
+      trendDefensePx,
+      buySignals: buySignalsAtT,
+      sellSignals: sellSignalsAtT,
+    };
+
+    if (t === n - 1) {
+      finalStrokes = strokesAtT;
+      finalFormingStroke = formingAtT;
+      finalZhongshus = zhongshusAtT;
+      finalTlUp = tlUp;
+      finalTlDn = tlDn;
+      finalNeckline = neckline;
+    }
+  }
+
+  const latestGraft = evaluateAShareChanlunGraft(rawBars, code, {
+    causalWindow: Math.max(750, n),
+    configOverrides: options.configOverrides,
+  });
+
+  const buySignalsCount = allSignals.filter((s) => s.side === 'buy').length;
+  const sellSignalsCount = allSignals.length - buySignalsCount;
+
+  return {
+    code,
+    limitPct,
+    bars,
+    bis: buildBiVertices(finalStrokes, finalFormingStroke),
+    strokes: finalStrokes,
+    formingStroke: finalFormingStroke,
+    zhongshus: finalZhongshus,
+    tlUp: finalTlUp,
+    tlDn: finalTlDn,
+    neckline: finalNeckline,
+    signals: allSignals,
+    dailyStates,
+    latestGraft,
+    stats: {
+      rawBars: n,
+      mergedBars: klcList.length,
+      sureStrokes: finalStrokes.length,
+      zhongshusCount: finalZhongshus.length,
+      buySignalsCount,
+      sellSignalsCount,
+      limitUpDays,
+      limitDownDays,
+    },
+  };
 }

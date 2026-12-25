@@ -471,4 +471,49 @@ describe('StockPoolPageClient', () => {
     expect(managerTab).toHaveFocus();
     expect(managerTab).toHaveAttribute('aria-selected', 'true');
   });
+
+  it('displays auto-synced Dragon-Head x Chanlun badges, source tags, stop/defense levels, and Chanlun deep-links', async () => {
+    const user = userEvent.setup();
+
+    createPool('龙头×缠论观察池', [
+      {
+        stockCode: '300308',
+        stockName: '中际旭创',
+        market: 'CYB',
+        addReason: 'dragon_chanlun_auto',
+        addDate: '2026-03-21',
+        addedAsOf: '2026-03-21',
+        addSource: '龙头×缠论自动 · ⑤终选 · 三买(3a)',
+        chanlunGraft: {
+          latestBuyType: '3a',
+          latestBuyDate: '2026-03-19',
+          signalAgeDays: 2,
+          pivotStopPx: 118.4,
+          stopWidthPct: 6.2,
+          trendDefensePx: 114.8,
+          limitUpLocked: false,
+          firstYinPullback: false,
+          zgBreakout: true,
+          graftVerdict: 'ACTIONABLE',
+          summaryTag: '三买(3a)',
+        },
+      },
+    ]);
+
+    renderInWorkbench(<StockPoolPageClient />);
+
+    const poolTable = await screen.findByTestId('stock-pool-table');
+    expect(screen.getByTestId('pool-source-tag-300308')).toHaveTextContent('龙头×缠论自动');
+    expect(poolTable).toHaveTextContent('三买(3a)');
+    expect(poolTable).toHaveTextContent('118.40');
+    expect(poolTable).toHaveTextContent('114.80');
+
+    const chanlunLink = within(poolTable).getByRole('link', { name: '缠论工作台' });
+    expect(chanlunLink).toHaveAttribute('href', '/chanlun?code=300308&from=%2Fstock-pool');
+
+    const toggleBtn = screen.getByTestId('pool-auto-sync-toggle');
+    expect(toggleBtn).toHaveTextContent('龙头×缠论自动入池：已开启');
+    await user.click(toggleBtn);
+    expect(toggleBtn).toHaveTextContent('龙头×缠论自动入池：已暂停');
+  });
 });

@@ -1,0 +1,1257 @@
+'use client';
+
+import Link from 'next/link';
+import { RefreshCw, SlidersHorizontal, TrendingUp } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+
+import type { ChanlunKlineResponse } from '@/app/api/chanlun/kline/route';
+import {
+  ChanlunKlineCanvas,
+  type ChanlunLayerVisibility,
+} from '@/components/chanlun/ChanlunKlineCanvas';
+import { ChanlunGraftBadge } from '@/components/dragon-head-v2/ChanlunGraftBadge';
+import { formatPct, formatPrice, pctColorVar } from '@/components/dragon-head-v2/helpers';
+import { ErrorNotice } from '@/components/ErrorNotice';
+import {
+  CHANLUN_BACKTEST_PRESETS,
+  DEFAULT_ASHARE_CHANLUN_BACKTEST_CONFIG,
+  computeCausalBreadthSeries,
+  createChanlunBacktestConfigFromPreset,
+  runAShareChanlunBacktest,
+  type AShareChanlunBacktestConfig,
+  type AShareChanlunBacktestTrade,
+  type AShareChanlunBuyTypeFlags,
+  type AShareChanlunLookbackYears,
+  type AShareChanlunMaxStopLossPct,
+  type AShareChanlunPresetId,
+} from '@/lib/chanlun/backtest';
+import { buildDemoChanlunKline } from '@/lib/chanlun/demo-kline';
+import { analyzeAShareChanlunSeries } from '@/lib/chanlun/engine';
+import { requestChanlunKline } from '@/lib/client-api';
+import type { ApiError } from '@/lib/contracts/qimen';
+import type { PoolStock } from '@/lib/contracts/strategy';
+import { useToast } from '@/lib/hooks/use-toast';
+import { addToPool, createPool, getActivePool } from '@/lib/services/stock-pool';
+import { toApiError } from '@/lib/utils/api-error';
+import { getShanghaiDateString } from '@/lib/utils/date';
+
+const QUICK_ASHARE_SAMPLES = [
+  { code: '300308', name: '中际旭创' },
+  { code: '601138', name: '工业富联' },
+  { code: '300059', name: '东方财富' },
+  { code: '002594', name: '比亚迪' },
+  { code: '600519', name: '贵州茅台' },
+  { code: '601012', name: '隆基绿能' },
+] as const;
+
+const BUY_TYPE_OPTIONS: Array<{
+  key: keyof AShareChanlunBuyTypeFlags;
+  label: string;
+  hint: string;
+}> = [
+  { key: 'b1', label: '一买 / 1p', hint: '底背驰 / 盘背' },
+  { key: 'b2', label: '二买', hint: '回踩不破前低' },
+  { key: 'b2s', label: '类二买', hint: '中枢延伸回踩' },
+  { key: 'b3', label: '三买 (3a/3b)', hint: '离中枢不回ZG' },
+  { key: 'firstYin', label: '缩量首阴', hint: '强股首阴回踩' },
+  { key: 'breakout', label: 'ZG / 20D突破', hint: '放量突破平台' },
+];
+
+const VIEW_RANGE_OPTIONS: Array<{ value: number | 'all'; label: string }> = [
+  { value: 60, label: '近60日' },
+  { value: 120, label: '近120日' },
+  { value: 250, label: '近250日' },
+  { value: 'all', label: '全部' },
+];
+
+type AShareChanlunWorkbenchProps = {
+  initialCode?: string;
+  demoMode?: boolean;
+};
+
+function EquityCurveChart({
+  points,
+}: {
+  points: Array<{ date: string; nav: number; buyHoldNav: number }>;
+}) {
+  if (points.length < 2) {
+    return (
+      <div
+        className="flex h-36 items-center justify-center rounded-xl border text-xs"
+        style={{ background: 'var(--lift)', borderColor: 'var(--stroke)', color: 'var(--text-muted)' }}
+      >
+        样本区间不足，无法绘制净值曲线
+      </div>
+    );
+  }
+
+  const W = 560;
+  const H = 156;
+  const padL = 8;
+  const padR = 46;
+  const padT = 14;
+  const padB = 20;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  let minV = Infinity;
+  let maxV = -Infinity;
+  for (const pt of points) {
+    minV = Math.min(minV, pt.nav, pt.buyHoldNav);
+    maxV = Math.max(maxV, pt.nav, pt.buyHoldNav);
+  }
+  const span = Math.max(0.05, maxV - minV);
+  minV = Math.max(0.05, minV - span * 0.08);
+  maxV += span * 0.08;
+
+  const xOf = (i: number) => padL + (i / (points.length - 1)) * plotW;
+  const yOf = (v: number) => padT + ((maxV - v) / (maxV - minV)) * plotH;
+
+  const navPath = points
+    .map((p, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${yOf(p.nav).toFixed(1)}`)
+    .join(' ');
+  const bhPath = points
+    .map((p, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${yOf(p.buyHoldNav).toFixed(1)}`)
+    .join(' ');
+  const areaPath = `${navPath} L${xOf(points.length - 1).toFixed(1)},${(padT + plotH).toFixed(1)} L${xOf(0).toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
+
+  const last = points.at(-1)!;
+  const first = points[0]!;
+  const yOne = yOf(1);
+
+  return (
+    <div
+      className="w-full min-w-0 overflow-hidden rounded-xl border p-2.5"
+      data-testid="chanlun-equity-curve"
+      style={{ background: 'var(--lift)', borderColor: 'var(--stroke)' }}
+    >
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
+          零前视策略净值曲线（起始 = 1.00）
+        </span>
+        <div className="flex items-center gap-3" style={{ fontFamily: 'var(--number)' }}>
+          <span style={{ color: 'var(--jade)' }}>
+            ● 策略 {last.nav.toFixed(2)}x
+          </span>
+          <span style={{ color: 'var(--gold)' }}>
+            ┄ 买入持有 {last.buyHoldNav.toFixed(2)}x
+          </span>
+        </div>
+      </div>
+
+      <svg
+        aria-label="策略净值与买入持有对比曲线"
+        className="block h-36 w-full"
+        preserveAspectRatio="none"
+        viewBox={`0 0 ${W} ${H}`}
+      >
+        <defs>
+          <linearGradient id="chanlunNavFill" x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0%" stopColor="var(--jade)" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="var(--jade)" stopOpacity="0.02" />
+          </linearGradient>
+        </defs>
+
+        {/* Baseline 1.0 */}
+        {yOne >= padT && yOne <= padT + plotH ? (
+          <line
+            stroke="var(--stroke)"
+            strokeDasharray="3 3"
+            x1={padL}
+            x2={padL + plotW}
+            y1={yOne}
+            y2={yOne}
+          />
+        ) : null}
+
+        <path d={areaPath} fill="url(#chanlunNavFill)" />
+        <path
+          d={bhPath}
+          fill="none"
+          stroke="var(--gold)"
+          strokeDasharray="4 3"
+          strokeOpacity="0.78"
+          strokeWidth="1.5"
+        />
+        <path d={navPath} fill="none" stroke="var(--jade)" strokeWidth="2" />
+
+        <text
+          fill="var(--text-muted)"
+          fontFamily="var(--number)"
+          fontSize="10"
+          x={padL + plotW + 4}
+          y={padT + 9}
+        >
+          {maxV.toFixed(2)}
+        </text>
+        <text
+          fill="var(--text-muted)"
+          fontFamily="var(--number)"
+          fontSize="10"
+          x={padL + plotW + 4}
+          y={padT + plotH}
+        >
+          {minV.toFixed(2)}
+        </text>
+        <text
+          fill="var(--text-muted)"
+          fontFamily="var(--number)"
+          fontSize="10"
+          x={padL}
+          y={H - 4}
+        >
+          {first.date}
+        </text>
+        <text
+          fill="var(--text-muted)"
+          fontFamily="var(--number)"
+          fontSize="10"
+          textAnchor="end"
+          x={padL + plotW}
+          y={H - 4}
+        >
+          {last.date}
+        </text>
+      </svg>
+    </div>
+  );
+}
+
+export function AShareChanlunWorkbench({
+  initialCode = '300308',
+  demoMode = false,
+}: AShareChanlunWorkbenchProps) {
+  const normalizedInitial = /^\d{6}$/.test(initialCode.trim())
+    ? initialCode.trim()
+    : '300308';
+
+  const [activeCode, setActiveCode] = useState(normalizedInitial);
+  const [inputCode, setInputCode] = useState(normalizedInitial);
+  const [klineData, setKlineData] = useState<ChanlunKlineResponse | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [poolStocks, setPoolStocks] = useState<PoolStock[]>([]);
+  const [toastMessage, setToastMessage] = useToast();
+
+  // Chart layers & zoom
+  const [layers, setLayers] = useState<ChanlunLayerVisibility>({
+    bis: true,
+    zhongshus: true,
+    ma: true,
+    signals: true,
+    stops: true,
+  });
+  const [visibleCount, setVisibleCount] = useState<number | 'all'>(120);
+  const [selectedTradeId, setSelectedTradeId] = useState<number | null>(null);
+
+  // Tunable backtest configuration (default: G3 嫁接+宽度总闸)
+  const [config, setConfig] = useState<AShareChanlunBacktestConfig>(
+    DEFAULT_ASHARE_CHANLUN_BACKTEST_CONFIG,
+  );
+
+  // Sync stock pool quick-jump list on mount
+  const refreshPoolStocks = useCallback(() => {
+    const active = getActivePool();
+    setPoolStocks(active?.stocks ?? []);
+  }, []);
+
+  useEffect(() => {
+    refreshPoolStocks();
+  }, [refreshPoolStocks]);
+
+  const loadTicker = useCallback(
+    async (code: string, refresh = false) => {
+      setIsLoading(true);
+      setError(null);
+      setSelectedTradeId(null);
+
+      try {
+        const data = demoMode
+          ? buildDemoChanlunKline(code)
+          : await requestChanlunKline(code, { refresh });
+        setKlineData(data);
+        setActiveCode(data.code);
+        setInputCode(data.code);
+      } catch (nextError) {
+        setError(
+          toApiError(
+            nextError,
+            'DATA_SOURCE_ERROR',
+            `无法获取 ${code} 的前复权日K数据，请检查代码或稍后重试。`,
+          ),
+        );
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [demoMode],
+  );
+
+  useEffect(() => {
+    void loadTicker(normalizedInitial, false);
+  }, [loadTicker, normalizedInitial]);
+
+  // 1. Precompute full strictly-causal Chanlun structure ONCE per loaded ticker
+  const seriesAnalysis = useMemo(() => {
+    if (!klineData || klineData.bars.length === 0) return null;
+    return analyzeAShareChanlunSeries(klineData.bars, klineData.code);
+  }, [klineData]);
+
+  // 2. Precompute strictly-causal historical market-breadth series ONCE per loaded ticker
+  const breadthSeries = useMemo(() => {
+    if (!klineData) return [];
+    return computeCausalBreadthSeries({
+      csi300Bars: klineData.benchmarks.csi300,
+      chinextBars: klineData.benchmarks.chinext,
+    });
+  }, [klineData]);
+
+  // 3. Re-run real-constraint causal backtest in <1ms whenever ANY parameter toggles!
+  const backtestResult = useMemo(() => {
+    if (!klineData || !seriesAnalysis) return null;
+    return runAShareChanlunBacktest(klineData.bars, klineData.code, config, {
+      breadthSeries,
+      precomputedSeries: seriesAnalysis,
+    });
+  }, [breadthSeries, config, klineData, seriesAnalysis]);
+
+  const selectedTrade: AShareChanlunBacktestTrade | null = useMemo(() => {
+    if (!backtestResult || selectedTradeId === null) return null;
+    return backtestResult.trades.find((tr) => tr.id === selectedTradeId) ?? null;
+  }, [backtestResult, selectedTradeId]);
+
+  function handleSearchSubmit(event: FormEvent) {
+    event.preventDefault();
+    const cleaned = inputCode.trim();
+    if (!/^\d{6}$/.test(cleaned)) {
+      setError({
+        code: 'INVALID_STOCK_CODE',
+        message: '请输入 6 位 A 股代码（例如 300308、601138、600519）。',
+      });
+      return;
+    }
+    void loadTicker(cleaned, false);
+  }
+
+  function applyPreset(presetId: Exclude<AShareChanlunPresetId, 'custom'>) {
+    setConfig((current) =>
+      createChanlunBacktestConfigFromPreset(presetId, {
+        lookbackYears: current.lookbackYears,
+      }),
+    );
+    setSelectedTradeId(null);
+  }
+
+  function updateConfig(
+    updater: (prev: AShareChanlunBacktestConfig) => AShareChanlunBacktestConfig,
+  ) {
+    setConfig((prev) => ({
+      ...updater(prev),
+      preset: 'custom',
+    }));
+    setSelectedTradeId(null);
+  }
+
+  function toggleBuyType(key: keyof AShareChanlunBuyTypeFlags) {
+    updateConfig((prev) => ({
+      ...prev,
+      buyTypes: {
+        ...prev.buyTypes,
+        [key]: !prev.buyTypes[key],
+      },
+    }));
+  }
+
+  function toggleLayer(key: keyof ChanlunLayerVisibility) {
+    setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
+  }
+
+  function handleAddToPool() {
+    if (!klineData || !seriesAnalysis) return;
+    const pool = getActivePool() ?? createPool('龙头×缠论观察池', []);
+    const g = seriesAnalysis.latestGraft;
+    const today = getShanghaiDateString();
+    addToPool(pool.id, [
+      {
+        stockCode: klineData.code,
+        stockName: klineData.name,
+        market: klineData.market,
+        addReason: 'manual',
+        addDate: today,
+        addedAsOf: klineData.asOf,
+        addSource: `A股缠论工作台 · ${g.summaryTag}`,
+        chanlunGraft: {
+          latestBuyType: g.latestBuyType,
+          latestBuyDate: g.latestBuyDate,
+          signalAgeDays: g.signalAgeDays,
+          pivotStopPx: g.pivotStopPx,
+          stopWidthPct: g.stopWidthPct,
+          trendDefensePx: g.trendDefensePx,
+          limitUpLocked: g.limitUpLocked,
+          firstYinPullback: g.firstYinPullback,
+          zgBreakout: g.zgBreakout,
+          graftVerdict: g.graftVerdict,
+          summaryTag: g.summaryTag,
+        },
+      },
+    ]);
+    refreshPoolStocks();
+    setToastMessage(`已将 ${klineData.code} ${klineData.name} 加入股票池「${pool.name}」。`);
+  }
+
+  const latestBar = seriesAnalysis?.bars.at(-1) ?? null;
+  const latestGraft = seriesAnalysis?.latestGraft ?? null;
+  const inPool = poolStocks.some((s) => s.stockCode === activeCode);
+
+  return (
+    <section className="workbench-page min-w-0" data-testid="chanlun-workbench-page">
+      {/* Page Header */}
+      <header className="workbench-page-header">
+        <div>
+          <p className="mystic-section-label">A股缠论工作台</p>
+          <h2>A 股缠论可视化与参数调优</h2>
+          <p>
+            展示严格老笔、笔中枢 ZG/ZD、MA20/50、涨停板标记与因果买卖点；内嵌 A 股真实微观约束（±10%/±20% 涨停阻断、跌停延后、T+1、双边税费与 G3 宽度总闸），随时切换预设或独立调参并毫秒级零前视重算。
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="mystic-chip">严格老笔 · 零前视</span>
+          <span className="mystic-chip">A股微观约束</span>
+          <span className="mystic-chip">
+            {klineData ? `基准日 ${klineData.asOf}` : '加载中'}
+          </span>
+        </div>
+      </header>
+
+      {/* Ticker Search Bar + Pool Quick-Jump + Samples */}
+      <section
+        className="mt-5 rounded-[14px] border p-4"
+        style={{ background: 'var(--paper)', borderColor: 'var(--stroke)' }}
+      >
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <form
+            className="flex flex-wrap items-center gap-2"
+            onSubmit={handleSearchSubmit}
+          >
+            <input
+              aria-label="输入6位A股代码"
+              className="mystic-input w-40 sm:w-48"
+              data-testid="chanlun-code-input"
+              maxLength={6}
+              onChange={(event) => setInputCode(event.target.value)}
+              placeholder="6位代码 如 300308"
+              type="text"
+              value={inputCode}
+            />
+            <button
+              className="mystic-button-primary px-4 py-2 text-xs"
+              data-testid="chanlun-load-btn"
+              disabled={isLoading}
+              type="submit"
+            >
+              {isLoading ? '加载中…' : '加载标的'}
+            </button>
+            <button
+              aria-label="刷新日K线"
+              className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium"
+              disabled={isLoading}
+              onClick={() => void loadTicker(activeCode, true)}
+              style={{
+                background: 'var(--lift)',
+                borderColor: 'var(--stroke)',
+                color: 'var(--text-primary)',
+              }}
+              type="button"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+              刷新
+            </button>
+          </form>
+
+          {/* Pool Quick-Jump Dropdown */}
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
+              <span className="shrink-0">股票池快跳</span>
+              <select
+                aria-label="从股票池快速切换标的"
+                className="mystic-select min-w-[11rem] text-xs"
+                data-testid="chanlun-pool-jump-select"
+                onChange={(event) => {
+                  const next = event.target.value;
+                  if (next) void loadTicker(next, false);
+                }}
+                value={inPool ? activeCode : ''}
+              >
+                <option value="">
+                  {poolStocks.length > 0
+                    ? `选择池内标的（共 ${poolStocks.length} 只）`
+                    : '股票池暂无标的'}
+                </option>
+                {poolStocks.map((stock) => (
+                  <option key={stock.stockCode} value={stock.stockCode}>
+                    {stock.stockCode} {stock.stockName}
+                    {stock.chanlunGraft?.summaryTag
+                      ? ` · ${stock.chanlunGraft.summaryTag}`
+                      : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </div>
+
+        {/* Quick A-share samples */}
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            常用样本：
+          </span>
+          {QUICK_ASHARE_SAMPLES.map((sample) => {
+            const isCurrent = activeCode === sample.code;
+            return (
+              <button
+                className="rounded-full border px-2.5 py-1 text-xs font-medium transition-colors"
+                data-testid={`chanlun-sample-${sample.code}`}
+                key={sample.code}
+                onClick={() => void loadTicker(sample.code, false)}
+                style={
+                  isCurrent
+                    ? { background: 'var(--tint)', borderColor: 'var(--jade)', color: 'var(--jade)' }
+                    : { background: 'var(--lift)', borderColor: 'var(--stroke)', color: 'var(--text-secondary)' }
+                }
+                type="button"
+              >
+                <span style={{ fontFamily: 'var(--number)' }}>{sample.code}</span> {sample.name}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {error ? (
+        <div className="mt-4">
+          <ErrorNotice error={error} title="缠论K线加载异常" />
+        </div>
+      ) : null}
+
+      {/* Main Content */}
+      {isLoading && !seriesAnalysis ? (
+        <div
+          className="mt-5 animate-pulse rounded-[14px] border p-6"
+          data-testid="chanlun-loading-skeleton"
+          style={{ background: 'var(--paper)', borderColor: 'var(--stroke)' }}
+        >
+          <div className="h-5 w-48 rounded" style={{ background: 'var(--lift)' }} />
+          <div className="mt-4 h-72 w-full rounded-xl" style={{ background: 'var(--lift)' }} />
+        </div>
+      ) : null}
+
+      {klineData && seriesAnalysis && backtestResult ? (
+        <div className="mt-5 space-y-5">
+          {/* Stock Summary + Graft Status + Actions */}
+          <section
+            className="rounded-[14px] border p-4"
+            data-testid="chanlun-stock-summary"
+            style={{ background: 'var(--paper)', borderColor: 'var(--stroke)' }}
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <TrendingUp className="h-4 w-4" style={{ color: 'var(--gold)' }} />
+                  <h3 className="text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
+                    <span style={{ fontFamily: 'var(--number)' }}>{klineData.code}</span>{' '}
+                    {klineData.name}
+                  </h3>
+                  <span
+                    className="rounded border px-2 py-0.5 text-[11px] font-medium"
+                    style={{ background: 'var(--lift)', borderColor: 'var(--stroke)', color: 'var(--gold)' }}
+                  >
+                    {klineData.market} · ±{klineData.limitPct}% 涨跌停
+                  </span>
+                  {latestBar ? (
+                    <span
+                      className="text-base font-bold"
+                      style={{ fontFamily: 'var(--number)', color: pctColorVar(latestBar.pctChg) }}
+                    >
+                      {formatPrice(latestBar.close)} ({formatPct(latestBar.pctChg)})
+                    </span>
+                  ) : null}
+                </div>
+
+                {latestGraft ? (
+                  <div className="mt-2">
+                    <ChanlunGraftBadge graft={latestGraft} layout="card" />
+                  </div>
+                ) : null}
+
+                <div
+                  className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs"
+                  style={{ fontFamily: 'var(--number)', color: 'var(--text-muted)' }}
+                >
+                  <span>日K {seriesAnalysis.stats.rawBars} 根</span>
+                  <span>严格老笔 {seriesAnalysis.stats.sureStrokes} 笔</span>
+                  <span>笔中枢 {seriesAnalysis.stats.zhongshusCount} 个</span>
+                  {latestGraft?.zgLevel != null && latestGraft?.zdLevel != null ? (
+                    <span>
+                      最新中枢 [{formatPrice(latestGraft.zdLevel)} ~ {formatPrice(latestGraft.zgLevel)}]
+                    </span>
+                  ) : null}
+                  <span>
+                    因果信号 买{seriesAnalysis.stats.buySignalsCount} / 卖{seriesAnalysis.stats.sellSignalsCount}
+                  </span>
+                  <span>涨停日 {seriesAnalysis.stats.limitUpDays} 天</span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  className="mystic-button-secondary px-3 py-1.5 text-xs"
+                  data-testid="chanlun-add-pool-btn"
+                  onClick={handleAddToPool}
+                  type="button"
+                >
+                  {inPool ? '更新池内缠论数据' : '+ 加入股票池'}
+                </button>
+                <Link
+                  className="mystic-chip"
+                  href={`/diagnosis/${klineData.code}?from=/chanlun`}
+                >
+                  奇门深度诊断
+                </Link>
+              </div>
+            </div>
+          </section>
+
+          {/* Interactive Canvas K-Line Chart + Layer Toggles */}
+          <section
+            className="rounded-[14px] border p-4"
+            style={{ background: 'var(--paper)', borderColor: 'var(--stroke)' }}
+          >
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="图表图层开关">
+                {(
+                  [
+                    ['bis', '老笔'],
+                    ['zhongshus', '中枢'],
+                    ['ma', 'MA20/50'],
+                    ['signals', '买卖点'],
+                    ['stops', '止损/防守'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    aria-pressed={layers[key]}
+                    className="rounded-full border px-2.5 py-1 text-xs font-medium transition-colors"
+                    data-testid={`chanlun-layer-${key}`}
+                    key={key}
+                    onClick={() => toggleLayer(key)}
+                    style={
+                      layers[key]
+                        ? { background: 'var(--tint)', borderColor: 'var(--jade)', color: 'var(--jade)' }
+                        : { background: 'var(--lift)', borderColor: 'var(--stroke)', color: 'var(--text-muted)' }
+                    }
+                    type="button"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1" role="group" aria-label="K线视图范围">
+                {VIEW_RANGE_OPTIONS.map((opt) => (
+                  <button
+                    aria-pressed={visibleCount === opt.value}
+                    className="rounded-md border px-2.5 py-1 text-xs font-medium"
+                    key={String(opt.value)}
+                    onClick={() => {
+                      setSelectedTradeId(null);
+                      setVisibleCount(opt.value);
+                    }}
+                    style={
+                      visibleCount === opt.value
+                        ? { background: 'color-mix(in srgb, var(--gold) 16%, transparent)', borderColor: 'var(--gold)', color: 'var(--gold)' }
+                        : { background: 'var(--lift)', borderColor: 'var(--stroke)', color: 'var(--text-secondary)' }
+                    }
+                    type="button"
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <ChanlunKlineCanvas
+              activeDefensePx={
+                selectedTrade?.defensePx ??
+                backtestResult.kpis.currentPosition?.defensePx ??
+                latestGraft?.trendDefensePx
+              }
+              activeStopPx={
+                selectedTrade?.stopPx ??
+                backtestResult.kpis.currentPosition?.stopPx ??
+                latestGraft?.pivotStopPx
+              }
+              analysis={seriesAnalysis}
+              layers={layers}
+              selectedTrade={selectedTrade}
+              visibleCount={visibleCount}
+            />
+
+            {selectedTrade ? (
+              <div
+                className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs"
+                style={{ background: 'var(--lift)', borderColor: 'var(--jade)', color: 'var(--text-secondary)' }}
+              >
+                <span>
+                  正在聚焦第 #{selectedTrade.id} 笔交易：{selectedTrade.entryDate} 买 ({selectedTrade.entryReason}) →{' '}
+                  {selectedTrade.exitDate} 卖 ({selectedTrade.exitReason})，净收益{' '}
+                  <strong style={{ color: pctColorVar(selectedTrade.netPnlPct) }}>
+                    {formatPct(selectedTrade.netPnlPct)}
+                  </strong>
+                </span>
+                <button
+                  className="text-xs underline"
+                  onClick={() => setSelectedTradeId(null)}
+                  style={{ color: 'var(--gold)' }}
+                  type="button"
+                >
+                  清除聚焦
+                </button>
+              </div>
+            ) : null}
+          </section>
+
+          {/* Live Tunable Parameters + Backtest KPI Dashboard */}
+          <div className="grid min-w-0 grid-cols-1 gap-5 xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
+            {/* Tunable Parameter Control Panel */}
+            <section
+              className="min-w-0 rounded-[14px] border p-4"
+              data-testid="chanlun-param-panel"
+              style={{ background: 'var(--paper)', borderColor: 'var(--stroke)' }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <SlidersHorizontal className="h-4 w-4" style={{ color: 'var(--jade)' }} />
+                  <h3 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    实时参数调优面板
+                  </h3>
+                </div>
+                <span
+                  className="rounded border px-2 py-0.5 text-[11px] font-medium"
+                  data-testid="chanlun-active-preset-badge"
+                  style={{
+                    background: 'var(--lift)',
+                    borderColor: 'var(--stroke)',
+                    color: 'var(--gold)',
+                  }}
+                >
+                  {config.preset === 'custom'
+                    ? '自定义参数'
+                    : CHANLUN_BACKTEST_PRESETS[config.preset].shortName}
+                </span>
+              </div>
+
+              {/* 3 One-Click Presets */}
+              <div className="mt-3 grid gap-2 sm:grid-cols-3">
+                {(['b0_legacy', 'g1_graft', 'g3_breadth'] as const).map((presetId) => {
+                  const meta = CHANLUN_BACKTEST_PRESETS[presetId];
+                  const isActive = config.preset === presetId;
+                  return (
+                    <button
+                      aria-pressed={isActive}
+                      className="rounded-xl border p-2.5 text-left transition-colors"
+                      data-testid={`chanlun-preset-${presetId}`}
+                      key={presetId}
+                      onClick={() => applyPreset(presetId)}
+                      style={
+                        isActive
+                          ? { background: 'var(--tint)', borderColor: 'var(--jade)', color: 'var(--jade)' }
+                          : { background: 'var(--lift)', borderColor: 'var(--stroke)', color: 'var(--text-secondary)' }
+                      }
+                      type="button"
+                    >
+                      <div className="text-xs font-semibold">{meta.name}</div>
+                      <p className="mt-1 text-[11px] leading-4 opacity-80">
+                        {meta.description}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Buy Type Checkboxes */}
+              <div className="mt-4">
+                <p className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                  买点信号勾选（任意增删即时重算）
+                </p>
+                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {BUY_TYPE_OPTIONS.map((opt) => (
+                    <label
+                      className="flex cursor-pointer items-start gap-2 rounded-lg border px-2.5 py-2 text-xs"
+                      key={opt.key}
+                      style={{
+                        background: config.buyTypes[opt.key] ? 'var(--tint)' : 'var(--lift)',
+                        borderColor: config.buyTypes[opt.key] ? 'var(--jade)' : 'var(--stroke)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <input
+                        checked={config.buyTypes[opt.key]}
+                        className="mt-0.5"
+                        data-testid={`chanlun-buytype-${opt.key}`}
+                        onChange={() => toggleBuyType(opt.key)}
+                        type="checkbox"
+                      />
+                      <span>
+                        <span className="block font-medium">{opt.label}</span>
+                        <span className="block text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                          {opt.hint}
+                        </span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              {/* Stop Loss Mode + Max Stop Loss Width + Lookback */}
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                <div>
+                  <span className="block text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                    止损基准模式
+                  </span>
+                  <div className="mt-1.5 flex gap-1.5">
+                    {(
+                      [
+                        ['pivot_bottom', '笔底实损'],
+                        ['structural', '结构止损'],
+                      ] as const
+                    ).map(([mode, label]) => (
+                      <button
+                        aria-pressed={config.stopLossMode === mode}
+                        className="flex-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium"
+                        data-testid={`chanlun-stopmode-${mode}`}
+                        key={mode}
+                        onClick={() => updateConfig((p) => ({ ...p, stopLossMode: mode }))}
+                        style={
+                          config.stopLossMode === mode
+                            ? { background: 'var(--tint)', borderColor: 'var(--jade)', color: 'var(--jade)' }
+                            : { background: 'var(--lift)', borderColor: 'var(--stroke)', color: 'var(--text-secondary)' }
+                        }
+                        type="button"
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <span className="block text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                    最大止损宽度上限
+                  </span>
+                  <div className="mt-1.5 flex gap-1.5">
+                    {(
+                      [
+                        [15, '15%'],
+                        [20, '20%'],
+                        [null, '不限'],
+                      ] as Array<[AShareChanlunMaxStopLossPct, string]>
+                    ).map(([val, label]) => (
+                      <button
+                        aria-pressed={config.maxStopLossPct === val}
+                        className="flex-1 rounded-lg border px-2 py-1.5 text-xs font-medium"
+                        data-testid={`chanlun-maxstop-${val ?? 'none'}`}
+                        key={String(val)}
+                        onClick={() => updateConfig((p) => ({ ...p, maxStopLossPct: val }))}
+                        style={
+                          config.maxStopLossPct === val
+                            ? { background: 'var(--tint)', borderColor: 'var(--jade)', color: 'var(--jade)' }
+                            : { background: 'var(--lift)', borderColor: 'var(--stroke)', color: 'var(--text-secondary)' }
+                        }
+                        type="button"
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Exit Mode + Toggles + Lookback */}
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <div>
+                  <span className="block text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                    离场防守机制
+                  </span>
+                  <div className="mt-1.5 flex gap-1.5">
+                    {(
+                      [
+                        ['trend_defense', '趋势防守'],
+                        ['chanlun_sell', '缠论卖点'],
+                      ] as const
+                    ).map(([mode, label]) => (
+                      <button
+                        aria-pressed={config.exitMode === mode}
+                        className="flex-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium"
+                        data-testid={`chanlun-exitmode-${mode}`}
+                        key={mode}
+                        onClick={() => updateConfig((p) => ({ ...p, exitMode: mode }))}
+                        style={
+                          config.exitMode === mode
+                            ? { background: 'var(--tint)', borderColor: 'var(--jade)', color: 'var(--jade)' }
+                            : { background: 'var(--lift)', borderColor: 'var(--stroke)', color: 'var(--text-secondary)' }
+                        }
+                        type="button"
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <span className="block text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                    回测窗口
+                  </span>
+                  <div className="mt-1.5 flex gap-1.5">
+                    {([1, 2, 3] as AShareChanlunLookbackYears[]).map((yr) => (
+                      <button
+                        aria-pressed={config.lookbackYears === yr}
+                        className="flex-1 rounded-lg border px-2 py-1.5 text-xs font-medium"
+                        data-testid={`chanlun-lookback-${yr}y`}
+                        key={yr}
+                        onClick={() =>
+                          setConfig((p) => ({ ...p, lookbackYears: yr }))
+                        }
+                        style={
+                          config.lookbackYears === yr
+                            ? { background: 'color-mix(in srgb, var(--gold) 16%, transparent)', borderColor: 'var(--gold)', color: 'var(--gold)' }
+                            : { background: 'var(--lift)', borderColor: 'var(--stroke)', color: 'var(--text-secondary)' }
+                        }
+                        type="button"
+                      >
+                        {yr}Y
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Limit-Up Lock & Breadth Gate Switches */}
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  aria-pressed={config.limitUpLock}
+                  className="rounded-full border px-3 py-1.5 text-xs font-medium transition-colors"
+                  data-testid="chanlun-toggle-limituplock"
+                  onClick={() => updateConfig((p) => ({ ...p, limitUpLock: !p.limitUpLock }))}
+                  style={
+                    config.limitUpLock
+                      ? { background: 'var(--tint)', borderColor: 'var(--jade)', color: 'var(--jade)' }
+                      : { background: 'var(--lift)', borderColor: 'var(--stroke)', color: 'var(--text-muted)' }
+                  }
+                  type="button"
+                >
+                  涨停锁仓：{config.limitUpLock ? '开启' : '关闭'}
+                </button>
+                <button
+                  aria-pressed={config.enableBreadthGate}
+                  className="rounded-full border px-3 py-1.5 text-xs font-medium transition-colors"
+                  data-testid="chanlun-toggle-breadthgate"
+                  onClick={() =>
+                    updateConfig((p) => ({
+                      ...p,
+                      enableBreadthGate: !p.enableBreadthGate,
+                    }))
+                  }
+                  style={
+                    config.enableBreadthGate
+                      ? { background: 'var(--tint)', borderColor: 'var(--jade)', color: 'var(--jade)' }
+                      : { background: 'var(--lift)', borderColor: 'var(--stroke)', color: 'var(--text-muted)' }
+                  }
+                  type="button"
+                >
+                  G3 市场宽度总闸：{config.enableBreadthGate ? '开启' : '关闭'}
+                </button>
+              </div>
+            </section>
+
+            {/* Backtest KPI Dashboard + Equity Curve */}
+            <section
+              className="min-w-0 space-y-3 rounded-[14px] border p-4"
+              data-testid="chanlun-backtest-dashboard"
+              style={{ background: 'var(--paper)', borderColor: 'var(--stroke)' }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  零前视 A 股实盘约束回测表现
+                </h3>
+                <span
+                  className="text-[11px]"
+                  style={{ fontFamily: 'var(--number)', color: 'var(--text-muted)' }}
+                >
+                  {backtestResult.evalStartDate} ~ {backtestResult.evalEndDate} ({backtestResult.tradingDays} 日)
+                </span>
+              </div>
+
+              {/* 4 Core KPI Tiles */}
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <div
+                  className="rounded-xl border p-3"
+                  data-testid="chanlun-kpi-return"
+                  style={{ background: 'var(--lift)', borderColor: 'var(--stroke)' }}
+                >
+                  <span className="block text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    策略总收益
+                  </span>
+                  <strong
+                    className="mt-1 block text-lg font-bold"
+                    style={{
+                      fontFamily: 'var(--number)',
+                      color: pctColorVar(backtestResult.kpis.totalReturnPct),
+                    }}
+                  >
+                    {formatPct(backtestResult.kpis.totalReturnPct)}
+                  </strong>
+                  <span className="block text-[10px]" style={{ fontFamily: 'var(--number)', color: 'var(--text-muted)' }}>
+                    买入持有 {formatPct(backtestResult.kpis.buyHoldReturnPct)}
+                  </span>
+                </div>
+
+                <div
+                  className="rounded-xl border p-3"
+                  data-testid="chanlun-kpi-pf"
+                  style={{ background: 'var(--lift)', borderColor: 'var(--stroke)' }}
+                >
+                  <span className="block text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    盈亏比 PF
+                  </span>
+                  <strong
+                    className="mt-1 block text-lg font-bold"
+                    style={{ fontFamily: 'var(--number)', color: 'var(--gold)' }}
+                  >
+                    {backtestResult.kpis.profitFactor != null
+                      ? backtestResult.kpis.profitFactor.toFixed(2)
+                      : '—'}
+                  </strong>
+                  <span className="block text-[10px]" style={{ fontFamily: 'var(--number)', color: 'var(--text-muted)' }}>
+                    超额 {formatPct(backtestResult.kpis.excessReturnPct)}
+                  </span>
+                </div>
+
+                <div
+                  className="rounded-xl border p-3"
+                  data-testid="chanlun-kpi-mdd"
+                  style={{ background: 'var(--lift)', borderColor: 'var(--stroke)' }}
+                >
+                  <span className="block text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    最大回撤
+                  </span>
+                  <strong
+                    className="mt-1 block text-lg font-bold"
+                    style={{ fontFamily: 'var(--number)', color: 'var(--down)' }}
+                  >
+                    -{backtestResult.kpis.maxDrawdownPct.toFixed(2)}%
+                  </strong>
+                  <span className="block text-[10px]" style={{ fontFamily: 'var(--number)', color: 'var(--text-muted)' }}>
+                    买入持有 -{backtestResult.kpis.buyHoldMaxDrawdownPct.toFixed(1)}%
+                  </span>
+                </div>
+
+                <div
+                  className="rounded-xl border p-3"
+                  data-testid="chanlun-kpi-winrate"
+                  style={{ background: 'var(--lift)', borderColor: 'var(--stroke)' }}
+                >
+                  <span className="block text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    胜率 / 笔数
+                  </span>
+                  <strong
+                    className="mt-1 block text-lg font-bold"
+                    style={{ fontFamily: 'var(--number)', color: 'var(--jade)' }}
+                  >
+                    {backtestResult.kpis.winRatePct.toFixed(1)}%
+                  </strong>
+                  <span className="block text-[10px]" style={{ fontFamily: 'var(--number)', color: 'var(--text-muted)' }}>
+                    {backtestResult.kpis.tradeCount} 笔 · 均持 {backtestResult.kpis.avgHoldDays} 日
+                  </span>
+                </div>
+              </div>
+
+              {/* A-Share Microstructure Constraint Telemetry Strip */}
+              <div
+                className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border px-3 py-2 text-[11px]"
+                data-testid="chanlun-microstructure-stats"
+                style={{
+                  background: 'var(--nav)',
+                  borderColor: 'var(--stroke)',
+                  fontFamily: 'var(--number)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <span>
+                  涨停阻断 <strong style={{ color: 'var(--up)' }}>{backtestResult.kpis.limitUpBlockedCount}</strong> 次
+                </span>
+                <span>
+                  跌停延后 <strong style={{ color: 'var(--down)' }}>{backtestResult.kpis.limitDownDeferredCount}</strong> 次
+                </span>
+                <span>
+                  涨停锁仓 <strong style={{ color: 'var(--gold)' }}>{backtestResult.kpis.limitUpLockHoldDays}</strong> 天
+                </span>
+                <span>
+                  宽度降档/拦截 <strong style={{ color: 'var(--jade)' }}>{backtestResult.kpis.breadthThrottledCount}</strong> 次
+                </span>
+                <span>
+                  止损超宽跳过 <strong>{backtestResult.kpis.stopTooWideCount}</strong> 次
+                </span>
+              </div>
+
+              <EquityCurveChart points={backtestResult.equityCurve} />
+            </section>
+          </div>
+
+          {/* Clickable Trade Ledger */}
+          <section
+            className="min-w-0 rounded-[14px] border p-4"
+            data-testid="chanlun-trade-ledger"
+            style={{ background: 'var(--paper)', borderColor: 'var(--stroke)' }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  交易流水台账（点击任意一笔可在 K 线图高亮聚焦）
+                </h3>
+                <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+                  严格 T 日收盘确认信号、T+1 开盘撮合，计入双边佣金 0.03% + 卖出印花税 0.05% + 0.05% 滑点。
+                </p>
+              </div>
+              <span className="mystic-chip">共 {backtestResult.trades.length} 笔</span>
+            </div>
+
+            {backtestResult.trades.length > 0 ? (
+              <>
+                {/* Desktop Table */}
+                <div className="mt-3 hidden overflow-x-auto md:block">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead>
+                      <tr style={{ borderBottom: '1px solid var(--stroke)', color: 'var(--text-muted)' }}>
+                        <th className="px-2 py-2">#</th>
+                        <th className="px-2 py-2">买入日 / 价</th>
+                        <th className="px-2 py-2">买点信号</th>
+                        <th className="px-2 py-2">卖出日 / 价</th>
+                        <th className="px-2 py-2">离场原因</th>
+                        <th className="px-2 py-2 text-right">仓位</th>
+                        <th className="px-2 py-2 text-right">实损位</th>
+                        <th className="px-2 py-2 text-right">持仓</th>
+                        <th className="px-2 py-2 text-right">净收益</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {backtestResult.trades.slice().reverse().map((tr) => {
+                        const isSelected = selectedTradeId === tr.id;
+                        return (
+                          <tr
+                            className="cursor-pointer transition-colors"
+                            data-testid={`chanlun-trade-row-${tr.id}`}
+                            key={tr.id}
+                            onClick={() =>
+                              setSelectedTradeId((cur) => (cur === tr.id ? null : tr.id))
+                            }
+                            style={{
+                              borderBottom: '1px solid var(--stroke)',
+                              background: isSelected ? 'var(--tint)' : 'transparent',
+                            }}
+                          >
+                            <td className="px-2 py-2" style={{ fontFamily: 'var(--number)', color: 'var(--text-muted)' }}>
+                              #{tr.id}
+                            </td>
+                            <td className="px-2 py-2" style={{ fontFamily: 'var(--number)', color: 'var(--text-primary)' }}>
+                              {tr.entryDate} · {tr.entryPx.toFixed(2)}
+                            </td>
+                            <td className="px-2 py-2">
+                              <span
+                                className="rounded border px-1.5 py-0.5 text-[10px] font-medium"
+                                style={{ background: 'var(--tint)', borderColor: 'var(--jade)', color: 'var(--jade)' }}
+                              >
+                                {tr.entryReason}
+                              </span>
+                            </td>
+                            <td className="px-2 py-2" style={{ fontFamily: 'var(--number)', color: 'var(--text-secondary)' }}>
+                              {tr.isOpen ? `持仓中 (${tr.exitPx.toFixed(2)})` : `${tr.exitDate} · ${tr.exitPx.toFixed(2)}`}
+                            </td>
+                            <td className="px-2 py-2" style={{ color: 'var(--text-secondary)' }}>
+                              {tr.exitReason}
+                            </td>
+                            <td className="px-2 py-2 text-right" style={{ fontFamily: 'var(--number)', color: 'var(--gold)' }}>
+                              {Math.round(tr.weight * 100)}%
+                            </td>
+                            <td className="px-2 py-2 text-right" style={{ fontFamily: 'var(--number)', color: 'var(--text-muted)' }}>
+                              {tr.stopPx.toFixed(2)}
+                            </td>
+                            <td className="px-2 py-2 text-right" style={{ fontFamily: 'var(--number)', color: 'var(--text-secondary)' }}>
+                              {tr.holdDays}日
+                            </td>
+                            <td
+                              className="px-2 py-2 text-right font-semibold"
+                              style={{ fontFamily: 'var(--number)', color: pctColorVar(tr.netPnlPct) }}
+                            >
+                              {formatPct(tr.netPnlPct)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Mobile Compact Cards */}
+                <div className="mt-3 space-y-2 md:hidden">
+                  {backtestResult.trades.slice().reverse().map((tr) => {
+                    const isSelected = selectedTradeId === tr.id;
+                    return (
+                      <button
+                        className="w-full rounded-xl border p-3 text-left text-xs"
+                        key={tr.id}
+                        onClick={() =>
+                          setSelectedTradeId((cur) => (cur === tr.id ? null : tr.id))
+                        }
+                        style={{
+                          background: isSelected ? 'var(--tint)' : 'var(--lift)',
+                          borderColor: isSelected ? 'var(--jade)' : 'var(--stroke)',
+                        }}
+                        type="button"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                            #{tr.id} {tr.entryReason} · 仓位 {Math.round(tr.weight * 100)}%
+                          </span>
+                          <strong style={{ fontFamily: 'var(--number)', color: pctColorVar(tr.netPnlPct) }}>
+                            {formatPct(tr.netPnlPct)}
+                          </strong>
+                        </div>
+                        <div className="mt-1.5 flex flex-wrap justify-between gap-1 text-[11px]" style={{ fontFamily: 'var(--number)', color: 'var(--text-secondary)' }}>
+                          <span>买 {tr.entryDate} ({tr.entryPx.toFixed(2)})</span>
+                          <span>卖 {tr.isOpen ? '持仓中' : `${tr.exitDate} (${tr.exitPx.toFixed(2)})`}</span>
+                        </div>
+                        <div className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                          {tr.exitReason} · 实损 {tr.stopPx.toFixed(2)} · 持仓 {tr.holdDays}日
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            ) : (
+              <p className="mt-3 text-xs" style={{ color: 'var(--text-muted)' }}>
+                当前参数组合在选定回测窗口内暂无触发交易；可尝试放宽止损上限、开启更多买点类型或切换至 G1 / G3 预设。
+              </p>
+            )}
+          </section>
+        </div>
+      ) : null}
+
+      {toastMessage ? (
+        <div className="workbench-toast" role="status">
+          {toastMessage}
+        </div>
+      ) : null}
+    </section>
+  );
+}

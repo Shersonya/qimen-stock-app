@@ -1,3 +1,8 @@
+import type { ChanlunBspType, ChanlunGraftVerdict } from '@/lib/chanlun/engine';
+import type {
+  ChanlunGraftTag,
+  DragonHeadV2Snapshot,
+} from '@/lib/contracts/dragon-head-v2';
 import {
   ERROR_CODES,
   type QimenDeepDiagnosisAction,
@@ -27,9 +32,13 @@ import {
   readActivePoolId,
   readAllPools,
   readAllSnapshots,
+  readAutoSyncDragonPool,
+  readLastAutoSyncAsOf,
   writeActivePoolId,
   writeAllPools,
   writeAllSnapshots,
+  writeAutoSyncDragonPool,
+  writeLastAutoSyncAsOf,
 } from '@/lib/storage/pool-storage';
 import { getSupportedMarketFromStockCode } from '@/lib/markets';
 import { getShanghaiDateString } from '@/lib/utils/date';
@@ -38,8 +47,28 @@ const VALID_ADD_REASONS = new Set<PoolStock['addReason']>([
   'limit_up',
   'tdx_signal',
   'dragon_head',
+  'dragon_chanlun_auto',
   'manual',
 ]);
+
+const VALID_CHANLUN_BUY_TYPES = new Set<ChanlunBspType>([
+  '1',
+  '1p',
+  '2',
+  '2s',
+  '3a',
+  '3b',
+]);
+
+const VALID_CHANLUN_VERDICTS = new Set<ChanlunGraftVerdict>([
+  'ACTIONABLE',
+  'WATCH',
+  'DEFENSE',
+  'NEUTRAL',
+]);
+
+export const DEFAULT_DRAGON_CHANLUN_AUTO_POOL_NAME = '龙头×缠论观察池';
+export const DEFAULT_DRAGON_CHANLUN_SYNC_LIMIT = 10;
 
 const VALID_REMOVE_REASONS = new Set<RemovedStock['removeReason']>([
   'manual',
@@ -123,7 +152,11 @@ export function normalizeMarket(value: unknown, stockCode?: string) {
 }
 
 export function normalizeAddReason(value: unknown): PoolStock['addReason'] {
-  return value === 'limit_up' || value === 'tdx_signal' || value === 'dragon_head' || value === 'manual'
+  return value === 'limit_up' ||
+    value === 'tdx_signal' ||
+    value === 'dragon_head' ||
+    value === 'dragon_chanlun_auto' ||
+    value === 'manual'
     ? value
     : 'manual';
 }
@@ -298,6 +331,53 @@ export function normalizeDiagnosisResult(
   };
 }
 
+export function normalizeChanlunGraft(
+  value: unknown,
+): ChanlunGraftTag | undefined {
+  if (!value || typeof value !== 'object') {
+    return undefined;
+  }
+
+  const candidate = value as Record<string, unknown>;
+  const summaryTag = normalizeText(candidate.summaryTag);
+  const verdictRaw = candidate.graftVerdict;
+
+  if (!summaryTag || !VALID_CHANLUN_VERDICTS.has(verdictRaw as ChanlunGraftVerdict)) {
+    return undefined;
+  }
+
+  const latestBuyTypeRaw = candidate.latestBuyType;
+  const latestBuyType =
+    typeof latestBuyTypeRaw === 'string' &&
+    VALID_CHANLUN_BUY_TYPES.has(latestBuyTypeRaw as ChanlunBspType)
+      ? (latestBuyTypeRaw as ChanlunBspType)
+      : null;
+
+  const latestBuyDateRaw = normalizeText(candidate.latestBuyDate);
+  const latestBuyDate = DEFAULT_TODAY_PATTERN.test(latestBuyDateRaw)
+    ? latestBuyDateRaw
+    : null;
+
+  const signalAgeDays = normalizeNumberInRange(candidate.signalAgeDays, 0, 5000);
+  const pivotStopPx = normalizeNumberInRange(candidate.pivotStopPx, 0.01, 1_000_000);
+  const stopWidthPct = normalizeNumberInRange(candidate.stopWidthPct, 0, 100);
+  const trendDefensePx = normalizeNumberInRange(candidate.trendDefensePx, 0.01, 1_000_000);
+
+  return {
+    latestBuyType,
+    latestBuyDate,
+    signalAgeDays,
+    pivotStopPx,
+    stopWidthPct,
+    trendDefensePx,
+    limitUpLocked: Boolean(candidate.limitUpLocked),
+    firstYinPullback: Boolean(candidate.firstYinPullback),
+    zgBreakout: Boolean(candidate.zgBreakout),
+    graftVerdict: verdictRaw as ChanlunGraftVerdict,
+    summaryTag,
+  };
+}
+
 export function normalizePoolStock(
   value: unknown,
   fallbackAddReason: PoolStock['addReason'] = 'manual',
@@ -322,6 +402,8 @@ export function normalizePoolStock(
 
   const addReason = normalizeAddReason(candidate.addReason ?? fallbackAddReason);
   const addDate = normalizeDateString(candidate.addDate);
+  const addedAsOfRaw = normalizeText(candidate.addedAsOf);
+  const addedAsOf = DEFAULT_TODAY_PATTERN.test(addedAsOfRaw) ? addedAsOfRaw : undefined;
   const addSource = normalizeText(candidate.addSource) || undefined;
   const limitUpCountRaw = Number(candidate.limitUpCount);
   const tdxSignalType = normalizeSignalType(candidate.tdxSignalType);
@@ -329,6 +411,7 @@ export function normalizePoolStock(
     ? normalizeStringList(candidate.dragonHeadTags)
     : undefined;
   const dragonHeadReview = normalizeDragonHeadReview(candidate.dragonHeadReview);
+  const chanlunGraft = normalizeChanlunGraft(candidate.chanlunGraft);
   const diagnosisResult = normalizeDiagnosisResult(
     candidate.diagnosisResult,
     stockCode,
@@ -340,6 +423,7 @@ export function normalizePoolStock(
     market,
     addReason,
     addDate,
+    ...(addedAsOf ? { addedAsOf } : {}),
     addSource,
     limitUpCount: Number.isFinite(limitUpCountRaw) && limitUpCountRaw >= 0
       ? limitUpCountRaw
@@ -347,6 +431,7 @@ export function normalizePoolStock(
     tdxSignalType,
     dragonHeadTags: dragonHeadTags?.length ? dragonHeadTags : undefined,
     dragonHeadReview,
+    ...(chanlunGraft ? { chanlunGraft } : {}),
     diagnosisResult,
   };
 }
@@ -532,7 +617,19 @@ function mergeStockLists(existing: PoolStock[], incoming: PoolStock[]) {
   }
 
   for (const item of incoming) {
-    merged.set(item.stockCode, item);
+    const prev = merged.get(item.stockCode);
+    if (!prev) {
+      merged.set(item.stockCode, item);
+      continue;
+    }
+
+    merged.set(item.stockCode, {
+      ...prev,
+      ...item,
+      chanlunGraft: item.chanlunGraft ?? prev.chanlunGraft,
+      diagnosisResult: item.diagnosisResult ?? prev.diagnosisResult,
+      dragonHeadReview: item.dragonHeadReview ?? prev.dragonHeadReview,
+    });
   }
 
   return Array.from(merged.values());
@@ -923,4 +1020,337 @@ export function shouldUseFallbackReason(value: unknown) {
 
 export function hasPoolStorage() {
   return hasWindowStorage();
+}
+
+export type DragonChanlunAutoSyncResult = {
+  synced: boolean;
+  skippedReason?: 'disabled' | 'no_candidates';
+  asOf: string;
+  addedCount: number;
+  updatedCount: number;
+  totalSelected: number;
+  pool: StockPool | null;
+};
+
+export function getAutoSyncDragonPoolEnabled() {
+  return readAutoSyncDragonPool();
+}
+
+export function setAutoSyncDragonPoolEnabled(enabled: boolean) {
+  writeAutoSyncDragonPool(enabled);
+  return enabled;
+}
+
+export function getLastAutoSyncDragonPoolAsOf() {
+  return readLastAutoSyncAsOf();
+}
+
+function verdictRank(verdict?: ChanlunGraftVerdict): number {
+  switch (verdict) {
+    case 'ACTIONABLE':
+      return 3;
+    case 'WATCH':
+      return 2;
+    case 'NEUTRAL':
+      return 1;
+    case 'DEFENSE':
+      return 0;
+    default:
+      return -1;
+  }
+}
+
+export function selectDragonHeadChanlunPoolCandidates(
+  snapshot: DragonHeadV2Snapshot,
+  maxItems = DEFAULT_DRAGON_CHANLUN_SYNC_LIMIT,
+): PoolStock[] {
+  const cap = Math.max(1, Math.min(30, Math.floor(maxItems)));
+  const asOf = normalizeDateString(snapshot.asOf);
+  const byCode = new Map<
+    string,
+    {
+      stock: PoolStock;
+      isFinal: boolean;
+      verdictPriority: number;
+      score: number;
+      order: number;
+    }
+  >();
+
+  let seq = 0;
+
+  for (const item of snapshot.finalPool ?? []) {
+    const code = normalizeStockCode(item.code);
+    if (!code || byCode.has(code)) continue;
+    const market = normalizeMarket(item.market, code);
+    if (!market) continue;
+
+    const chanlunGraft = normalizeChanlunGraft(item.chanlunGraft);
+    const score = Number.isFinite(item.scoreBreakdown?.total)
+      ? Math.min(MAX_DRAGON_HEAD_STRENGTH_SCORE, Math.max(0, item.scoreBreakdown.total))
+      : 0;
+    const tags = Array.from(
+      new Set(
+        [
+          '⑤终选',
+          item.tierLabel,
+          item.sigLabel,
+          chanlunGraft?.summaryTag ?? '',
+        ].filter(Boolean),
+      ),
+    );
+    const sourceDetail = chanlunGraft?.summaryTag
+      ? `龙头×缠论自动 · ⑤终选 · ${chanlunGraft.summaryTag}`
+      : `龙头×缠论自动 · ⑤终选 · ${item.tierLabel}`;
+
+    byCode.set(code, {
+      stock: {
+        stockCode: code,
+        stockName: normalizeText(item.name) || code,
+        market,
+        addReason: 'dragon_chanlun_auto',
+        addDate: asOf,
+        addedAsOf: asOf,
+        addSource: sourceDetail,
+        ...(item.lbc > 0 ? { limitUpCount: item.lbc } : {}),
+        dragonHeadTags: tags,
+        dragonHeadReview: {
+          strengthScore: score,
+          confidence: 1,
+          missingFactors: [],
+          reviewFlags: ['龙头×缠论自动同步入池，支持一键进入缠论工作台与奇门复核'],
+          manualStatus: 'pending',
+        },
+        ...(chanlunGraft ? { chanlunGraft } : {}),
+      },
+      isFinal: true,
+      verdictPriority: verdictRank(chanlunGraft?.graftVerdict),
+      score,
+      order: seq++,
+    });
+  }
+
+  for (const item of snapshot.prePool ?? []) {
+    const code = normalizeStockCode(item.code);
+    if (!code) continue;
+    const existing = byCode.get(code);
+    if (existing) {
+      if (!existing.stock.chanlunGraft && item.chanlunGraft) {
+        const normalizedGraft = normalizeChanlunGraft(item.chanlunGraft);
+        if (normalizedGraft) {
+          existing.stock.chanlunGraft = normalizedGraft;
+          existing.verdictPriority = verdictRank(normalizedGraft.graftVerdict);
+          existing.stock.addSource = `龙头×缠论自动 · ⑤终选 · ${normalizedGraft.summaryTag}`;
+        }
+      }
+      continue;
+    }
+
+    const market = normalizeMarket(item.market, code);
+    if (!market) continue;
+
+    const chanlunGraft = normalizeChanlunGraft(item.chanlunGraft);
+    const score = Number.isFinite(item.geneScore)
+      ? Math.min(MAX_DRAGON_HEAD_STRENGTH_SCORE, Math.max(0, item.geneScore))
+      : 0;
+    const tags = Array.from(
+      new Set(
+        [
+          '②寻龙',
+          item.tierLabel,
+          item.sigLabel,
+          chanlunGraft?.summaryTag ?? '',
+        ].filter(Boolean),
+      ),
+    );
+    const sourceDetail = chanlunGraft?.summaryTag
+      ? `龙头×缠论自动 · ②寻龙 · ${chanlunGraft.summaryTag}`
+      : `龙头×缠论自动 · ②寻龙 · ${item.tierLabel}`;
+
+    byCode.set(code, {
+      stock: {
+        stockCode: code,
+        stockName: normalizeText(item.name) || code,
+        market,
+        addReason: 'dragon_chanlun_auto',
+        addDate: asOf,
+        addedAsOf: asOf,
+        addSource: sourceDetail,
+        ...(item.lbc > 0 ? { limitUpCount: item.lbc } : {}),
+        dragonHeadTags: tags,
+        dragonHeadReview: {
+          strengthScore: score,
+          confidence: 1,
+          missingFactors: [],
+          reviewFlags: ['龙头×缠论自动同步入池，支持一键进入缠论工作台与奇门复核'],
+          manualStatus: 'pending',
+        },
+        ...(chanlunGraft ? { chanlunGraft } : {}),
+      },
+      isFinal: false,
+      verdictPriority: verdictRank(chanlunGraft?.graftVerdict),
+      score,
+      order: seq++,
+    });
+  }
+
+  return Array.from(byCode.values())
+    .sort((a, b) => {
+      const aActionable = a.verdictPriority === 3 ? 1 : 0;
+      const bActionable = b.verdictPriority === 3 ? 1 : 0;
+      if (bActionable !== aActionable) return bActionable - aActionable;
+      if (a.isFinal !== b.isFinal) return a.isFinal ? -1 : 1;
+      if (b.verdictPriority !== a.verdictPriority) return b.verdictPriority - a.verdictPriority;
+      if (b.score !== a.score) return b.score - a.score;
+      return a.order - b.order;
+    })
+    .slice(0, cap)
+    .map((entry) => entry.stock);
+}
+
+export function syncDragonHeadChanlunToPool(
+  snapshot: DragonHeadV2Snapshot,
+  options: {
+    maxItems?: number;
+    force?: boolean;
+    respectPreference?: boolean;
+  } = {},
+): DragonChanlunAutoSyncResult {
+  const asOf = normalizeDateString(snapshot.asOf);
+  const respectPreference = options.respectPreference ?? true;
+
+  if (respectPreference && !readAutoSyncDragonPool()) {
+    return {
+      synced: false,
+      skippedReason: 'disabled',
+      asOf,
+      addedCount: 0,
+      updatedCount: 0,
+      totalSelected: 0,
+      pool: getActivePool(),
+    };
+  }
+
+  const candidates = selectDragonHeadChanlunPoolCandidates(
+    snapshot,
+    options.maxItems ?? DEFAULT_DRAGON_CHANLUN_SYNC_LIMIT,
+  );
+
+  if (candidates.length === 0) {
+    return {
+      synced: false,
+      skippedReason: 'no_candidates',
+      asOf,
+      addedCount: 0,
+      updatedCount: 0,
+      totalSelected: 0,
+      pool: getActivePool(),
+    };
+  }
+
+  const targetPool =
+    getActivePool() ?? createPool(DEFAULT_DRAGON_CHANLUN_AUTO_POOL_NAME, []);
+  const pools = resolvePools();
+  const poolIndex = pools.findIndex((pool) => pool.id === targetPool.id);
+
+  if (poolIndex < 0) {
+    return {
+      synced: false,
+      skippedReason: 'no_candidates',
+      asOf,
+      addedCount: 0,
+      updatedCount: 0,
+      totalSelected: candidates.length,
+      pool: null,
+    };
+  }
+
+  const currentPool = pools[poolIndex]!;
+  const removedTodayCodes = new Set(
+    currentPool.removedStocks
+      .filter((item) => item.removeDate === asOf)
+      .map((item) => item.stockCode),
+  );
+  const nextStocks = [...currentPool.stocks];
+  const indexByCode = new Map(
+    nextStocks.map((stock, idx) => [stock.stockCode, idx]),
+  );
+
+  let addedCount = 0;
+  let updatedCount = 0;
+
+  for (const incoming of candidates) {
+    const existingIdx = indexByCode.get(incoming.stockCode);
+    if (existingIdx !== undefined) {
+      const existing = nextStocks[existingIdx]!;
+      const isAutoOrDragon =
+        existing.addReason === 'dragon_chanlun_auto' ||
+        existing.addReason === 'dragon_head';
+      const mergedReview = existing.dragonHeadReview
+        ? {
+            ...existing.dragonHeadReview,
+            strengthScore:
+              incoming.dragonHeadReview?.strengthScore ??
+              existing.dragonHeadReview.strengthScore,
+          }
+        : incoming.dragonHeadReview;
+      const mergedTags = Array.from(
+        new Set([
+          ...(existing.dragonHeadTags ?? []),
+          ...(incoming.dragonHeadTags ?? []),
+        ]),
+      );
+
+      nextStocks[existingIdx] = {
+        ...existing,
+        stockName: incoming.stockName || existing.stockName,
+        addedAsOf: asOf,
+        ...(isAutoOrDragon
+          ? {
+              addSource: incoming.addSource ?? existing.addSource,
+              addReason:
+                existing.addReason === 'dragon_chanlun_auto'
+                  ? 'dragon_chanlun_auto'
+                  : existing.addReason,
+            }
+          : {}),
+        ...(incoming.limitUpCount !== undefined
+          ? { limitUpCount: incoming.limitUpCount }
+          : {}),
+        dragonHeadTags: mergedTags.length ? mergedTags : existing.dragonHeadTags,
+        dragonHeadReview: mergedReview,
+        chanlunGraft: incoming.chanlunGraft ?? existing.chanlunGraft,
+      };
+      updatedCount += 1;
+      continue;
+    }
+
+    if (!options.force && removedTodayCodes.has(incoming.stockCode)) {
+      continue;
+    }
+
+    indexByCode.set(incoming.stockCode, nextStocks.length);
+    nextStocks.push(incoming);
+    addedCount += 1;
+  }
+
+  const updatedPool: StockPool = {
+    ...currentPool,
+    updatedAt: nowIsoString(),
+    stocks: nextStocks,
+  };
+
+  pools[poolIndex] = updatedPool;
+  persistPools(pools);
+  writeActivePoolId(updatedPool.id);
+  writeLastAutoSyncAsOf(asOf);
+
+  return {
+    synced: true,
+    asOf,
+    addedCount,
+    updatedCount,
+    totalSelected: candidates.length,
+    pool: clone(updatedPool),
+  };
 }

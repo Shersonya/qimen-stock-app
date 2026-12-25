@@ -3,6 +3,8 @@ import type { PoolSnapshot, StockPool } from '@/lib/contracts/strategy';
 export const STOCK_POOL_STORAGE_KEY = 'qimen_stock_pools';
 export const STOCK_POOL_SNAPSHOT_STORAGE_KEY = 'qimen_pool_snapshots';
 export const ACTIVE_POOL_STORAGE_KEY = 'qimen_active_pool_id';
+export const AUTO_SYNC_DRAGON_POOL_STORAGE_KEY = 'qimen_auto_sync_dragon_pool';
+export const LAST_AUTO_SYNC_ASOF_STORAGE_KEY = 'qimen_dragon_pool_last_sync_asof';
 export const STOCK_POOL_SNAPSHOT_RETENTION_DAYS = 30;
 
 const shanghaiClock = new Intl.DateTimeFormat('en-GB', {
@@ -116,11 +118,54 @@ export function writeActivePoolId(poolId: string | null) {
   }
 }
 
+export function readAutoSyncDragonPool(): boolean {
+  try {
+    const rawValue = getStorage().getItem(AUTO_SYNC_DRAGON_POOL_STORAGE_KEY);
+    if (rawValue === null || rawValue === '') {
+      return true;
+    }
+    return rawValue !== '0' && rawValue !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+export function writeAutoSyncDragonPool(enabled: boolean) {
+  try {
+    getStorage().setItem(AUTO_SYNC_DRAGON_POOL_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore persistence failures so the primary workflow stays usable.
+  }
+}
+
+export function readLastAutoSyncAsOf(): string | null {
+  try {
+    const rawValue = getStorage().getItem(LAST_AUTO_SYNC_ASOF_STORAGE_KEY);
+    return rawValue && rawValue.trim() ? rawValue.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeLastAutoSyncAsOf(asOf: string | null) {
+  try {
+    if (!asOf) {
+      getStorage().removeItem(LAST_AUTO_SYNC_ASOF_STORAGE_KEY);
+      return;
+    }
+    getStorage().setItem(LAST_AUTO_SYNC_ASOF_STORAGE_KEY, asOf);
+  } catch {
+    // Ignore persistence failures so the primary workflow stays usable.
+  }
+}
+
 export function resetPoolStorageForTests() {
   if (hasWindowStorage()) {
     window.localStorage.removeItem(STOCK_POOL_STORAGE_KEY);
     window.localStorage.removeItem(STOCK_POOL_SNAPSHOT_STORAGE_KEY);
     window.localStorage.removeItem(ACTIVE_POOL_STORAGE_KEY);
+    window.localStorage.removeItem(AUTO_SYNC_DRAGON_POOL_STORAGE_KEY);
+    window.localStorage.removeItem(LAST_AUTO_SYNC_ASOF_STORAGE_KEY);
   }
 }
 

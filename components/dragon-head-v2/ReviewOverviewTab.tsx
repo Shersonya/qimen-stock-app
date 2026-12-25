@@ -270,6 +270,7 @@ export function ReviewOverviewTab({
                     extraTags: [item.tierLabel, item.sigLabel],
                     score: item.geneScore,
                     lbc: item.lbc,
+                    chanlunGraft: item.chanlunGraft,
                   }),
                 );
                 onAddBatch(top10, `② 盘前寻龙 Top ${top10.length}`);
@@ -398,6 +399,13 @@ export function ReviewOverviewTab({
                       <div className="inline-flex items-center gap-1.5">
                         <Link
                           className="rounded-md border px-2 py-1 text-[11px] font-medium"
+                          href={`/chanlun?code=${item.code}&from=/strategy`}
+                          style={{ background: 'var(--lift)', borderColor: 'var(--stroke)', color: 'var(--gold)' }}
+                        >
+                          缠论图
+                        </Link>
+                        <Link
+                          className="rounded-md border px-2 py-1 text-[11px] font-medium"
                           href={`/diagnosis/${item.code}?from=/strategy`}
                           style={{ background: 'var(--lift)', borderColor: 'var(--stroke)', color: 'var(--jade)' }}
                         >
@@ -487,6 +495,13 @@ export function ReviewOverviewTab({
                     换手 {item.turnoverRate.toFixed(1)}% · 量比 {item.volumeRatio.toFixed(2)} · {formatYi(item.amountYi)}
                   </span>
                   <div className="flex items-center gap-1.5">
+                    <Link
+                      className="rounded-md border px-2 py-1 text-[11px]"
+                      href={`/chanlun?code=${item.code}&from=/strategy`}
+                      style={{ background: 'var(--paper)', borderColor: 'var(--stroke)', color: 'var(--gold)' }}
+                    >
+                      缠论图
+                    </Link>
                     <Link
                       className="rounded-md border px-2 py-1 text-[11px]"
                       href={`/diagnosis/${item.code}?from=/strategy`}
