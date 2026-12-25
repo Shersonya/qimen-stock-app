@@ -413,4 +413,42 @@ describe('StrategyPageClient', () => {
     expect(await screen.findByTestId('dragon-head-native-v2')).toBeInTheDocument();
     expect(screen.queryByTestId('dragon-head-view-legacy')).not.toBeInTheDocument();
   });
+
+  it('displays G3 market-breadth throttle and Chanlun graft badges and degrades gracefully on legacy snapshots', async () => {
+    const user = userEvent.setup();
+
+    // 1. Enriched snapshot: G3 RISK_ON 100% + Chanlun badges on overview, prePool, and finalPool
+    const enrichedRender = renderInWorkbench(<StrategyPageClient initialTab="dragonHead" />);
+    expect(await screen.findByTestId('dragon-v2-g3-throttle')).toBeInTheDocument();
+    expect(screen.getByTestId('dragon-v2-g3-regime')).toHaveTextContent('RISK_ON 100%');
+    expect(screen.getByTestId('dragon-v2-overview-tab')).toHaveTextContent('三买(3a)');
+    expect(screen.getByTestId('dragon-v2-overview-tab')).toHaveTextContent('缩量首阴');
+    expect(screen.getByTestId('dragon-v2-overview-tab')).toHaveTextContent('118.40');
+    expect(screen.getByTestId('dragon-v2-overview-tab')).toHaveTextContent('114.80');
+
+    await user.click(screen.getByTestId('dragon-v2-tab-final'));
+    expect(screen.getByTestId('dragon-v2-final-tab')).toHaveTextContent('三买(3a)');
+    enrichedRender.unmount();
+
+    // 2. Legacy snapshot lacking chanlunGraft & with RISK_OFF 30% throttle renders gracefully
+    const demo = getDemoDragonHeadV2Snapshot('t1');
+    const legacySnapshot = {
+      ...demo,
+      marketBreadthThrottle: {
+        ...demo.marketBreadthThrottle!,
+        regime: 'RISK_OFF' as const,
+        regimeCn: '防守' as const,
+        budgetMultiplier: 0.3 as const,
+        breadthScore: 14,
+      },
+      flyPool: demo.flyPool.map((item) => ({ ...item, chanlunGraft: undefined })),
+      prePool: demo.prePool.map((item) => ({ ...item, chanlunGraft: undefined })),
+      finalPool: demo.finalPool.map((item) => ({ ...item, chanlunGraft: undefined })),
+    };
+    mockedRequestDragonHeadV2Snapshot.mockResolvedValueOnce(legacySnapshot);
+
+    renderInWorkbench(<StrategyPageClient initialTab="dragonHead" />);
+    expect(await screen.findByTestId('dragon-v2-g3-regime')).toHaveTextContent('RISK_OFF 30%');
+    expect(screen.getAllByTestId('chanlun-graft-empty').length).toBeGreaterThan(0);
+  });
 });

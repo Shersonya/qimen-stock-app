@@ -10,6 +10,7 @@ import type {
   DragonTierKey,
   IntradayActionLabel,
 } from '@/lib/contracts/dragon-head-v2';
+import { ChanlunGraftBadge } from '@/components/dragon-head-v2/ChanlunGraftBadge';
 import {
   formatPct,
   formatPrice,
@@ -228,6 +229,7 @@ export function SignalOrPreTab({
               <th className="px-2 py-2.5 text-right">外推板高</th>
               <th className="px-2 py-2.5 text-right">换手 / 量比 / 成交</th>
               <th className="px-2 py-2.5">日线阶段</th>
+              <th className="px-2 py-2.5">缠论结构 / 实损防守</th>
               <th className="px-3 py-2.5 text-right">操作</th>
             </tr>
           </thead>
@@ -323,6 +325,9 @@ export function SignalOrPreTab({
                       <span style={{ color: 'var(--text-muted)' }}>—</span>
                     )}
                   </td>
+                  <td className="px-2 py-2.5">
+                    <ChanlunGraftBadge graft={item.chanlunGraft} layout="table" />
+                  </td>
                   <td className="px-3 py-2.5 text-right">
                     <PoolActionButtons
                       code={item.code}
@@ -387,6 +392,7 @@ export function SignalOrPreTab({
                     {item.industry} · 外推 {item.pLb.toFixed(2)} · 基因 {item.geneScore}（距门槛{' '}
                     {item.gateGap >= 0 ? `+${item.gateGap}` : item.gateGap}）
                   </p>
+                  <ChanlunGraftBadge graft={item.chanlunGraft} layout="card" />
                 </div>
                 <div className="text-right" style={{ fontFamily: 'var(--number)' }}>
                   <div className="text-sm font-semibold" style={{ color: pctColorVar(item.pct) }}>
@@ -1060,6 +1066,7 @@ export function FinalDragonTab({
               <th className="px-2 py-2.5">行业 / 路径</th>
               <th className="px-2 py-2.5 text-right">现价 / 涨幅</th>
               <th className="px-2 py-2.5">90日阶段 / 严门槛</th>
+              <th className="px-2 py-2.5">缠论结构 / 实损防守</th>
               <th className="px-2 py-2.5 text-right">龙头分 (/79.5)</th>
               <th className="px-2 py-2.5">五项打分拆分</th>
               <th className="px-2 py-2.5 text-right">建议仓位 / 持有轨</th>
@@ -1114,6 +1121,9 @@ export function FinalDragonTab({
                       严门槛 ✓{item.strictGate.passed}/{item.strictGate.total}
                       {item.dailyFeat?.dualStrong ? ' · 双强✓' : ''}
                     </div>
+                  </td>
+                  <td className="px-2 py-2.5">
+                    <ChanlunGraftBadge graft={item.chanlunGraft} layout="table" />
                   </td>
                   <td className="px-2 py-2.5 text-right" style={{ fontFamily: 'var(--number)' }}>
                     <strong className="text-sm" style={{ color: 'var(--gold)' }}>
@@ -1197,6 +1207,7 @@ export function FinalDragonTab({
               <p className="mt-1.5 text-[11px]" style={{ fontFamily: 'var(--number)', color: 'var(--text-muted)' }}>
                 板{sb.sBH.toFixed(1)} + 块{sb.secW} + 判{sb.sG} + 阶{sb.sSTG} + 位{sb.sT} · 仓位 {item.positionPct.toFixed(1)}% · {item.holdTrackDays}日轨 · 止损 {formatPrice(item.stopRefPrice)}
               </p>
+              <ChanlunGraftBadge graft={item.chanlunGraft} layout="card" />
               <div className="mt-2 flex items-center justify-end border-t pt-2" style={{ borderColor: 'var(--stroke)' }}>
                 <PoolActionButtons
                   code={item.code}

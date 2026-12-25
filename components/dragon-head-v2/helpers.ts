@@ -2,8 +2,10 @@ import type { DragonHeadCandidate } from '@/lib/contracts/dragon-head';
 import type {
   AuctionGradeKey,
   Bv2PhaseKey,
+  ChanlunGraftTag,
   DragonTierKey,
   IntradayActionLabel,
+  MarketBreadthRegime,
   NewsRatingLevel,
 } from '@/lib/contracts/dragon-head-v2';
 import type { Market } from '@/lib/contracts/qimen';
@@ -156,6 +158,69 @@ export function intradayActionStyle(action: IntradayActionLabel | null): {
     bg: 'var(--lift)',
     border: 'var(--stroke)',
     text: 'var(--text-secondary)',
+  };
+}
+
+export function breadthRegimeStyle(regime: MarketBreadthRegime): {
+  bg: string;
+  border: string;
+  text: string;
+  label: string;
+} {
+  if (regime === 'RISK_ON') {
+    return {
+      bg: 'var(--tint)',
+      border: 'var(--jade)',
+      text: 'var(--jade)',
+      label: 'RISK_ON 100%',
+    };
+  }
+  if (regime === 'RISK_OFF') {
+    return {
+      bg: 'color-mix(in srgb, var(--down) 14%, transparent)',
+      border: 'color-mix(in srgb, var(--down) 50%, var(--stroke))',
+      text: 'var(--down)',
+      label: 'RISK_OFF 30%',
+    };
+  }
+  return {
+    bg: 'color-mix(in srgb, var(--gold) 15%, transparent)',
+    border: 'color-mix(in srgb, var(--gold) 50%, var(--stroke))',
+    text: 'var(--gold)',
+    label: 'CAUTION 50%',
+  };
+}
+
+export function chanlunVerdictStyle(verdict: ChanlunGraftTag['graftVerdict']): {
+  bg: string;
+  border: string;
+  text: string;
+} {
+  if (verdict === 'ACTIONABLE') {
+    return {
+      bg: 'var(--tint)',
+      border: 'color-mix(in srgb, var(--jade) 55%, var(--stroke))',
+      text: 'var(--jade)',
+    };
+  }
+  if (verdict === 'DEFENSE') {
+    return {
+      bg: 'color-mix(in srgb, var(--down) 14%, transparent)',
+      border: 'color-mix(in srgb, var(--down) 45%, var(--stroke))',
+      text: 'var(--down)',
+    };
+  }
+  if (verdict === 'WATCH') {
+    return {
+      bg: 'color-mix(in srgb, var(--gold) 14%, transparent)',
+      border: 'color-mix(in srgb, var(--gold) 45%, var(--stroke))',
+      text: 'var(--gold)',
+    };
+  }
+  return {
+    bg: 'var(--lift)',
+    border: 'var(--stroke)',
+    text: 'var(--text-muted)',
   };
 }
 
