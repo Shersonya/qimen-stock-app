@@ -11,11 +11,18 @@ type Entry = {
   LATELY_PRICE: number | null;
 };
 async function load(page: number) {
-  try {
-    return await loadPage(page);
-  } catch {
-    return loadPage(page);
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      return await loadPage(page);
+    } catch (error) {
+      lastError = error;
+      if (attempt < 3) {
+        await new Promise((resolve) => setTimeout(resolve, 500 * attempt));
+      }
+    }
   }
+  throw lastError;
 }
 async function loadPage(page: number) {
   const params = new URLSearchParams({

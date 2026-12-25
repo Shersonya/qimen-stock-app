@@ -1,3 +1,4 @@
+import type { AShareChanlunGraftEvaluation } from '@/lib/chanlun/engine';
 import type {
   AuctionActionLabel,
   AuctionGradeItem,
@@ -7,6 +8,7 @@ import type {
   BacktestIcRow,
   Bv2PhaseKey,
   Bv2Sentiment,
+  ChanlunGraftTag,
   DailyFeatureMetrics,
   DragonHeadV2Policy,
   DragonTierKey,
@@ -15,6 +17,9 @@ import type {
   IntradayActionLabel,
   IntradayTrackItem,
   LimitPoolEntry,
+  MarketBreadthRegime,
+  MarketBreadthThrottle,
+  MarketIndexQuote,
   PolicyAuditResult,
   Prob6Result,
   RawMarketQuote,
@@ -770,6 +775,218 @@ export function calcBv2Sentiment(params: {
   };
 }
 
+export const QIMEN_OBSERVATIONAL_POLICY_NOTE =
+  '真奇门转盘拆补仅保留观象文化与结构辅助视角，不作资金硬拦截总闸';
+
+export type MarketBreadthThrottleInput = {
+  csi300Bars?: ReadonlyArray<{ close: number }>;
+  csi1000Bars?: ReadonlyArray<{ close: number }>;
+  chinextBars?: ReadonlyArray<{ close: number }>;
+  csi300AboveMa20?: boolean | null;
+  csi300AboveMa50?: boolean | null;
+  csi300Ma20Rising?: boolean | null;
+  csi1000AboveMa20?: boolean | null;
+  chinextAboveMa20?: boolean | null;
+  ma20BreadthPct?: number | null;
+  marketQuotes?: ReadonlyArray<Pick<RawMarketQuote, 'pct' | 'amt' | 'price'>>;
+  dailyFeatures?: Record<string, Pick<DailyFeatureMetrics, 's20'>>;
+  indices?: MarketIndexQuote[];
+  sentiment?: Pick<Bv2Sentiment, 'phase' | 'temp' | 'zbRate' | 'ztN'>;
+};
+
+function evalIndexSmaTrend(bars?: ReadonlyArray<{ close: number }>): {
+  above20: boolean;
+  above50: boolean;
+  ma20Rising: boolean;
+} | null {
+  if (!Array.isArray(bars) || bars.length < 20) return null;
+  const closes = bars.map((b) => b.close).filter((v) => Number.isFinite(v) && v > 0);
+  if (closes.length < 20) return null;
+  const lastIdx = closes.length - 1;
+  const close = closes[lastIdx]!;
+
+  const meanAt = (endIdx: number, period: number): number | null => {
+    if (endIdx < period - 1) return null;
+    let sum = 0;
+    for (let i = endIdx - period + 1; i <= endIdx; i += 1) {
+      sum += closes[i]!;
+    }
+    return sum / period;
+  };
+
+  const ma20 = meanAt(lastIdx, 20);
+  if (ma20 == null) return null;
+  const ma50 = meanAt(lastIdx, 50);
+  const ma20Prev5 = lastIdx >= 24 ? meanAt(lastIdx - 5, 20) : null;
+
+  return {
+    above20: close >= ma20,
+    above50: ma50 != null ? close >= ma50 : close >= ma20,
+    ma20Rising: ma20Prev5 != null ? ma20 >= ma20Prev5 : close >= ma20,
+  };
+}
+
+/**
+ * G3 A 股市场宽度与指数动态仓位总闸（严格因果）：
+ * 评估沪深300（大盘）+ 中证1000/创业板指（小盘成长）+ MA20 市场宽度三支柱，
+ * 输出 RISK_ON (100%) / CAUTION (50%) / RISK_OFF (30%) 仓位节流系数。
+ * 奇门盘面仅作观象文化与结构辅助视角，绝不作为资金硬拦截。
+ */
+export function calcMarketBreadthThrottle(
+  input: MarketBreadthThrottleInput = {},
+): MarketBreadthThrottle {
+  const csi300Trend = evalIndexSmaTrend(input.csi300Bars);
+  const csi1000Trend = evalIndexSmaTrend(input.csi1000Bars);
+  const chinextTrend = evalIndexSmaTrend(input.chinextBars);
+  const usedDailyBars = Boolean(csi300Trend || csi1000Trend || chinextTrend);
+
+  // Pillar 1: CSI 300 >= MA20 OR (CSI 300 >= MA50 && MA20 rising)
+  let csi300Ok: boolean | null = null;
+  if (csi300Trend) {
+    csi300Ok = csi300Trend.above20 || (csi300Trend.above50 && csi300Trend.ma20Rising);
+  } else if (input.csi300AboveMa20 != null) {
+    const above50 = input.csi300AboveMa50 ?? input.csi300AboveMa20;
+    const rising = input.csi300Ma20Rising ?? input.csi300AboveMa20;
+    csi300Ok = input.csi300AboveMa20 || (above50 && rising);
+  } else if (Array.isArray(input.indices)) {
+    const refLarge =
+      input.indices.find((i) => i.code === 'sh000300' && i.changePct != null) ??
+      input.indices.find((i) => i.code === 'sh000001' && i.changePct != null);
+    if (refLarge?.changePct != null) {
+      csi300Ok = refLarge.changePct >= -0.35;
+    }
+  }
+
+  // Pillar 2: CSI 1000 >= MA20 OR ChiNext >= MA20
+  let smallGrowthOk: boolean | null = null;
+  if (csi1000Trend || chinextTrend) {
+    smallGrowthOk = Boolean(csi1000Trend?.above20 || chinextTrend?.above20);
+  } else if (input.csi1000AboveMa20 != null || input.chinextAboveMa20 != null) {
+    smallGrowthOk = Boolean(input.csi1000AboveMa20 || input.chinextAboveMa20);
+  } else if (Array.isArray(input.indices)) {
+    const refSmall =
+      input.indices.find((i) => i.code === 'sh000852' && i.changePct != null) ??
+      input.indices.find((i) => i.code === 'sz399006' && i.changePct != null) ??
+      input.indices.find((i) => i.code === 'sz399001' && i.changePct != null);
+    if (refSmall?.changePct != null) {
+      smallGrowthOk = refSmall.changePct >= -0.35;
+    }
+  }
+
+  // Pillar 3: Cross-sectional market breadth >= 40%
+  // Prefer explicit unbiased MA20 breadth; next full-market active advance ratio (avoids top-gainer selection bias);
+  // fallback to dailyFeatures s20 ratio or sentiment temperature proxy.
+  let ma20BreadthPct: number | null = null;
+  let breadthLabel = 'MA20宽度';
+  if (typeof input.ma20BreadthPct === 'number' && Number.isFinite(input.ma20BreadthPct)) {
+    ma20BreadthPct = Math.max(0, Math.min(100, round2(input.ma20BreadthPct)));
+  } else if (Array.isArray(input.marketQuotes)) {
+    const active = input.marketQuotes.filter((q) => q.price > 0 && q.amt > 0 && Number.isFinite(q.pct));
+    if (active.length >= 200) {
+      const adv = active.filter((q) => q.pct > 0).length;
+      ma20BreadthPct = round2((adv / active.length) * 100);
+      breadthLabel = '全市场宽度';
+    }
+  }
+  if (ma20BreadthPct == null && input.dailyFeatures) {
+    const entries = Object.values(input.dailyFeatures);
+    if (entries.length > 0) {
+      const aboveCount = entries.filter((item) => item.s20).length;
+      ma20BreadthPct = round2((aboveCount / entries.length) * 100);
+    }
+  }
+  if (ma20BreadthPct == null && input.sentiment) {
+    ma20BreadthPct = Math.max(0, Math.min(100, round2(input.sentiment.temp)));
+  }
+  const breadthOk = ma20BreadthPct != null ? ma20BreadthPct >= 40 : null;
+
+  const pillarFlags = [csi300Ok, smallGrowthOk, breadthOk];
+  const pillarsEvaluated = pillarFlags.filter((v) => v != null).length;
+  const pillarsPassed = pillarFlags.filter((v) => v === true).length;
+
+  let regime: MarketBreadthRegime = 'CAUTION';
+  if (pillarsEvaluated > 0) {
+    const normalizedPassed =
+      pillarsEvaluated === 3
+        ? pillarsPassed
+        : Math.round((pillarsPassed / pillarsEvaluated) * 3);
+    if (
+      normalizedPassed >= 3 ||
+      (normalizedPassed === 2 && (ma20BreadthPct == null || ma20BreadthPct >= 45))
+    ) {
+      regime = 'RISK_ON';
+    } else if (normalizedPassed >= 1) {
+      regime = 'CAUTION';
+    } else {
+      regime = 'RISK_OFF';
+    }
+  }
+
+  // Conservative guard when only index quotes (no index MA20 bars) are available during ebb/bing
+  if (
+    !usedDailyBars &&
+    regime === 'RISK_ON' &&
+    (input.sentiment?.phase === 'ebb' || input.sentiment?.phase === 'bing')
+  ) {
+    regime = 'CAUTION';
+  }
+
+  const budgetMultiplier: 1 | 0.5 | 0.3 =
+    regime === 'RISK_ON' ? 1 : regime === 'CAUTION' ? 0.5 : 0.3;
+  const regimeCn: '进攻' | '半仓' | '防守' =
+    regime === 'RISK_ON' ? '进攻' : regime === 'CAUTION' ? '半仓' : '防守';
+
+  const pillarScore = (pillarsPassed / Math.max(1, pillarsEvaluated)) * 60;
+  const breadthPart = ((ma20BreadthPct ?? 50) / 100) * 40;
+  const breadthScore = Math.round(Math.max(0, Math.min(100, pillarScore + breadthPart)));
+
+  const parts: string[] = [];
+  if (csi300Ok != null) parts.push(csi300Ok ? '沪深300多头' : '沪深300承压');
+  if (smallGrowthOk != null) parts.push(smallGrowthOk ? '小盘/创指站上MA20' : '小盘/创指弱于MA20');
+  if (ma20BreadthPct != null) parts.push(`${breadthLabel} ${ma20BreadthPct.toFixed(1)}%`);
+
+  const multPct = Math.round(budgetMultiplier * 100);
+  const reason =
+    parts.length > 0
+      ? `${parts.join(' · ')}（${pillarsPassed}/${pillarsEvaluated} 支柱达标），预算系数 ${multPct}%`
+      : `指数日线暂缺，默认保守节流 ${multPct}%`;
+
+  return {
+    regime,
+    regimeCn,
+    budgetMultiplier,
+    breadthScore,
+    reason,
+    qimenPolicyNote: QIMEN_OBSERVATIONAL_POLICY_NOTE,
+    pillars: {
+      csi300Ok,
+      smallGrowthOk,
+      breadthOk,
+      ma20BreadthPct,
+      pillarsPassed,
+      pillarsEvaluated,
+    },
+  };
+}
+
+export function toChanlunGraftTag(
+  evalRes: AShareChanlunGraftEvaluation,
+): ChanlunGraftTag {
+  return {
+    latestBuyType: evalRes.latestBuyType,
+    latestBuyDate: evalRes.latestBuyDate,
+    signalAgeDays: evalRes.signalAgeDays,
+    pivotStopPx: evalRes.pivotStopPx,
+    stopWidthPct: evalRes.stopWidthPct,
+    trendDefensePx: evalRes.trendDefensePx,
+    limitUpLocked: evalRes.limitUpLocked,
+    firstYinPullback: evalRes.firstYinPullback,
+    zgBreakout: evalRes.zgBreakout,
+    graftVerdict: evalRes.graftVerdict,
+    summaryTag: evalRes.summaryTag,
+  };
+}
+
 /* ============ 3. ① 飞龙潜渊 & ② 盘前寻龙 ============ */
 
 export function sigScore(rankH: number, rankR: number): number {
@@ -877,6 +1094,7 @@ export function buildSignalAndPrePools(params: {
   quotes: RawMarketQuote[];
   marketPools: PurgedMarketPools | null;
   dailyFeatures?: Record<string, DailyFeatureMetrics>;
+  chanlunGrafts?: Record<string, ChanlunGraftTag>;
   useTdxBroadGrouping?: boolean;
 }): {
   flyPool: SignalPoolStock[];
@@ -884,7 +1102,13 @@ export function buildSignalAndPrePools(params: {
   geneGate: number;
   activeTradedTotal: number;
 } {
-  const { quotes, marketPools, dailyFeatures = {}, useTdxBroadGrouping = true } = params;
+  const {
+    quotes,
+    marketPools,
+    dailyFeatures = {},
+    chanlunGrafts = {},
+    useTdxBroadGrouping = true,
+  } = params;
   const groupH: Record<string, Array<[number, string]>> = {};
   const groupR: Record<string, Array<[number, string]>> = {};
   const quoteMap: Record<string, RawMarketQuote> = {};
@@ -1012,6 +1236,7 @@ export function buildSignalAndPrePools(params: {
       lbc: bh.lbc,
       ztKind: bh.kind,
       dailyFeat: feat,
+      ...(chanlunGrafts[sig.code] ? { chanlunGraft: chanlunGrafts[sig.code] } : {}),
     });
   }
 
@@ -2048,9 +2273,11 @@ export function buildFinalPool(params: {
   intradayPool: IntradayTrackItem[];
   marketPools: PurgedMarketPools | null;
   sentiment: Bv2Sentiment;
+  chanlunGrafts?: Record<string, ChanlunGraftTag>;
 }): FinalDragonItem[] {
   const preByCode = new Map(params.prePool.map((item) => [item.code, item]));
   const intraByCode = new Map(params.intradayPool.map((item) => [item.code, item]));
+  const graftMap = params.chanlunGrafts ?? {};
 
   // ③ 辨出（真龙/待定）且 ④ 未弃龙
   const eligible = params.auctionPool.filter((auc) => {
@@ -2086,6 +2313,7 @@ export function buildFinalPool(params: {
     const strictGate = buildStrictGateCheck(dailyFeat);
     const holdTrackDays: 6 | 10 = confirmed ? 6 : 10;
     const stopRefPrice = auc.price > 0 ? round2(auc.price * 0.95) : null;
+    const chanlunGraft = graftMap[auc.code] ?? pre?.chanlunGraft ?? null;
 
     return {
       code: auc.code,
@@ -2116,6 +2344,7 @@ export function buildFinalPool(params: {
       prob6: dailyFeat?.prob6 ?? null,
       kangdie: dailyFeat?.kangdie ?? null,
       dailyFeat,
+      ...(chanlunGraft ? { chanlunGraft } : {}),
     };
   });
 

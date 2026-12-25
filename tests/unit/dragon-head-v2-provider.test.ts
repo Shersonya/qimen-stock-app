@@ -685,4 +685,60 @@ describe('dragon-head-v2 provider and shared T-1 close freeze', () => {
     expect(second.snapshotMode).toBe('t1_fallback');
     expect(clistCalls).toBe(callsAfterFirst);
   });
+
+  it('maintains backward compatibility with legacy dragon-head-t1.json lacking chanlunGraft and marketBreadthThrottle while enriching live runs', async () => {
+    // 1. Bundled legacy T-1 packet lacks chanlunGraft / marketBreadthThrottle -> snapshot derives G3 fallback cleanly
+    global.fetch = jest.fn(async () => new Response('offline', { status: 503 })) as typeof fetch;
+    const t1Snap = await getDragonHeadV2Snapshot({
+      mode: 't1',
+      refresh: true,
+      now: new Date('2026-12-17T00:45:00.000Z'),
+    });
+    expect(t1Snap.marketBreadthThrottle).toBeDefined();
+    expect(['RISK_ON', 'CAUTION', 'RISK_OFF']).toContain(t1Snap.marketBreadthThrottle!.regime);
+    expect([1, 0.5, 0.3]).toContain(t1Snap.marketBreadthThrottle!.budgetMultiplier);
+    expect(t1Snap.prePool.length).toBeGreaterThan(0);
+
+    // 2. Live pipeline populates both G3 marketBreadthThrottle and per-stock chanlunGraft tags
+    resetDragonHeadV2ProviderStateForTests();
+    const clistRows = buildSyntheticClistDiff(2100, false);
+    const klineRows = buildSyntheticDailyKlineRows();
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/qt/clist/get')) {
+        return createJsonResponse({ rc: 0, data: { diff: url.includes('m%3A1%2Bt%3A2') ? clistRows : [] } });
+      }
+      if (url.includes('getTopicZTPool')) {
+        return createJsonResponse({
+          rc: 0,
+          data: {
+            qdate: 20261217,
+            pool: [
+              { c: '600001', n: '样本股0', lbc: 2, fbt: 93200, zbc: 0, fund: 9e7, ltsz: 6e9, hybk: '通信设备', zdp: 10 },
+            ],
+          },
+        });
+      }
+      if (url.includes('getTopicZBPool') || url.includes('getTopicDTPool')) {
+        return createJsonResponse({ rc: 0, data: { qdate: 20261217, pool: [] } });
+      }
+      if (url.includes('web.ifzq.gtimg.cn')) {
+        const paramMatch = url.match(/param=([a-z0-9]+)/i);
+        const sym = paramMatch?.[1] ?? 'sh600001';
+        return createJsonResponse({ data: { [sym]: { day: klineRows } } });
+      }
+      return createJsonResponse({});
+    }) as typeof fetch;
+
+    const liveSnap = await getDragonHeadV2Snapshot({
+      mode: 'live',
+      refresh: true,
+      now: new Date('2026-12-17T07:30:00.000Z'),
+    });
+    expect(liveSnap.marketBreadthThrottle).toBeDefined();
+    expect(liveSnap.marketBreadthThrottle!.regime).toBe('RISK_ON');
+    expect(liveSnap.marketBreadthThrottle!.budgetMultiplier).toBe(1);
+    expect(liveSnap.funnelStats.chanlunGraftCoveredCount).toBeGreaterThan(0);
+    expect(liveSnap.prePool.some((item) => Boolean(item.chanlunGraft?.summaryTag))).toBe(true);
+  });
 });
