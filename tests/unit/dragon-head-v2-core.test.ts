@@ -18,6 +18,7 @@ import {
   calcGeneGate,
   calcGeneScore,
   calcIntradayState,
+  calcMarketBreadthThrottle,
   calcPLb,
   calcQIntraday,
   calcSecParts,
@@ -30,9 +31,11 @@ import {
   rateOf,
   sigScore,
   stageOf,
+  toChanlunGraftTag,
   zone6Now,
   ztPrice,
 } from '@/lib/dragon-head-v2/core';
+import { evaluateAShareChanlunGraft } from '@/lib/chanlun/engine';
 import {
   buildNewsItem,
   classifyNewsText,
@@ -551,5 +554,93 @@ describe('dragon-head-v2 core algorithms (V1 v1.3-p3 parity)', () => {
     expect(cpoDir.level).toBe('s');
     expect(cpoDir.matchedDragons[0]?.code).toBe('300308');
     expect(oilDir.level).toBe('n');
+  });
+
+  it('evaluates G3 market-breadth throttle across RISK_ON, CAUTION, and RISK_OFF regimes while keeping Qimen non-blocking', () => {
+    const risingBars = Array.from({ length: 60 }, (_, i) => ({ close: 3500 + i * 10 }));
+    const fallingBars = Array.from({ length: 60 }, (_, i) => ({ close: 4200 - i * 15 }));
+
+    const riskOn = calcMarketBreadthThrottle({
+      csi300Bars: risingBars,
+      csi1000Bars: risingBars,
+      chinextBars: risingBars,
+      ma20BreadthPct: 68,
+    });
+    expect(riskOn.regime).toBe('RISK_ON');
+    expect(riskOn.budgetMultiplier).toBe(1);
+    expect(riskOn.breadthScore).toBeGreaterThanOrEqual(80);
+    expect(riskOn.qimenPolicyNote).toContain('不作资金硬拦截');
+
+    const caution = calcMarketBreadthThrottle({
+      csi300Bars: risingBars,
+      csi1000Bars: fallingBars,
+      chinextBars: fallingBars,
+      ma20BreadthPct: 35,
+    });
+    expect(caution.regime).toBe('CAUTION');
+    expect(caution.budgetMultiplier).toBe(0.5);
+    expect(caution.pillars.pillarsPassed).toBe(1);
+
+    const riskOff = calcMarketBreadthThrottle({
+      csi300Bars: fallingBars,
+      csi1000Bars: fallingBars,
+      chinextBars: fallingBars,
+      ma20BreadthPct: 18,
+    });
+    expect(riskOff.regime).toBe('RISK_OFF');
+    expect(riskOff.budgetMultiplier).toBe(0.3);
+    expect(riskOff.pillars.pillarsPassed).toBe(0);
+    expect(riskOff.breadthScore).toBeLessThan(20);
+  });
+
+  it('enriches prePool and finalPool with optional Chanlun graft tags without mutating POLICY fingerprint', () => {
+    const bars = createDailyBars({ count: 75, startClose: 10, dailyStep: 0.25, lastVolumeMultiplier: 2.5 });
+    const feat = calcDailyFeatures('300308', bars)!;
+    const graftTag = toChanlunGraftTag(evaluateAShareChanlunGraft(bars, '300308'));
+    expect(graftTag.summaryTag).toBeTruthy();
+
+    const quotes: RawMarketQuote[] = [
+      { code: '300308', name: '中际旭创', price: 120, pct: 12.5, prevClose: 106.67, open: 108, high: 121, low: 107, vol: 200000, amt: 24e8, turnoverRate: 9, volumeRatio: 3, mvYi: 1400, mainNetInYi: 3, industry: '通信设备', concepts: 'CPO' },
+      { code: '002281', name: '光迅科技', price: 50, pct: 6, prevClose: 47.17, open: 47.5, high: 50, low: 47.2, vol: 120000, amt: 6e8, turnoverRate: 5, volumeRatio: 1.8, mvYi: 380, mainNetInYi: 1, industry: '通信设备', concepts: 'CPO' },
+    ];
+    const { prePool } = buildSignalAndPrePools({
+      quotes,
+      marketPools: null,
+      dailyFeatures: { '300308': feat },
+      chanlunGrafts: { '300308': graftTag },
+    });
+    const enriched = prePool.find((item) => item.code === '300308');
+    expect(enriched?.chanlunGraft).toEqual(graftTag);
+
+    const auction = buildAuctionPool({ prePool, defaultBasis: 'open_reconstructed' });
+    const intraday = buildIntradayPool({ prePool, quotesByCode: { '300308': quotes[0]!, '002281': quotes[1]! } });
+    const sentiment = calcBv2Sentiment({
+      date: '2026-12-24',
+      prevDate: '2026-12-23',
+      source: 'eastmoney_pool',
+      sourceLabel: 'test',
+      ztN: 60,
+      zbN: 10,
+      dtN: 2,
+      lbN: 12,
+      maxLb: 5,
+      promo: 0.3,
+      prem: 2,
+      premSampleN: 10,
+      secRank: [],
+    });
+    const finalPool = buildFinalPool({
+      prePool,
+      auctionPool: auction,
+      intradayPool: intraday,
+      marketPools: null,
+      sentiment,
+      chanlunGrafts: { '300308': graftTag },
+    });
+    const finalTarget = finalPool.find((item) => item.code === '300308');
+    if (finalTarget) {
+      expect(finalTarget.chanlunGraft).toEqual(graftTag);
+    }
+    expect(auditPolicy().ok).toBe(true);
   });
 });

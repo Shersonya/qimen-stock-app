@@ -1,4 +1,6 @@
+import { evaluateAShareChanlunGraft } from '@/lib/chanlun/engine';
 import type {
+  ChanlunGraftTag,
   DailyFeatureMetrics,
   DragonHeadV2Snapshot,
   DragonHeadV2SnapshotMode,
@@ -20,10 +22,12 @@ import {
   buildSignalAndPrePools,
   calcBv2Sentiment,
   calcDailyFeatures,
+  calcMarketBreadthThrottle,
   calcYesterdayLimitUpPremium,
   dtPrice,
   excludeReason,
   purgeMarketPools,
+  toChanlunGraftTag,
   ztPrice,
   type AuctionSnapInput,
   type PurgedMarketPools,
@@ -109,6 +113,7 @@ let inflightAux: Promise<AuxMarketData> | null = null;
 
 let dailyFeatCacheDate = '';
 const dailyFeatCache = new Map<string, DailyFeatureMetrics>();
+const chanlunGraftCache = new Map<string, ChanlunGraftTag>();
 
 let auctionFreezeDate = '';
 const auctionFreezeMap = new Map<string, AuctionSnapInput>();
@@ -125,6 +130,7 @@ export function resetDragonHeadV2ProviderStateForTests() {
   inflightAux = null;
   dailyFeatCacheDate = '';
   dailyFeatCache.clear();
+  chanlunGraftCache.clear();
   auctionFreezeDate = '';
   auctionFreezeMap.clear();
   clistDisabledUntil = 0;
@@ -1440,11 +1446,65 @@ function getTencentSymbol(code: string): string {
   return `sz${code}`;
 }
 
+async function fetchIndexDailyCloses(
+  tencentSym: string,
+  emSecid: string,
+): Promise<Array<{ close: number }> | null> {
+  try {
+    const res = await fetchWithTimeout(
+      `https://web.ifzq.gtimg.cn/appstock/app/kline/kline?param=${tencentSym},day,,,90`,
+      { cache: 'no-store', headers: REQUEST_HEADERS },
+      3_000,
+    );
+    if (res.ok) {
+      const json = (await res.json()) as {
+        data?: Record<string, { day?: unknown[][]; qfqday?: unknown[][] }>;
+      };
+      const rows = json.data?.[tencentSym]?.day ?? json.data?.[tencentSym]?.qfqday ?? [];
+      const points = rows
+        .map((r) => ({ close: Number(r[2]) }))
+        .filter((p) => Number.isFinite(p.close) && p.close > 0);
+      if (points.length >= 20) return points;
+    }
+  } catch {
+    // Fall through to EastMoney index kline fallback.
+  }
+
+  try {
+    const res = await fetchWithTimeout(
+      `https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=${emSecid}&klt=101&fqt=0&lmt=90&end=20500101&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56`,
+      { cache: 'no-store', headers: { ...REQUEST_HEADERS, referer: 'https://quote.eastmoney.com/' } },
+      3_000,
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as { data?: { klines?: string[] } };
+    const points = (json.data?.klines ?? [])
+      .map((line) => ({ close: Number(line.split(',')[2]) }))
+      .filter((p) => Number.isFinite(p.close) && p.close > 0);
+    return points.length >= 20 ? points : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchMarketBreadthIndexBars(): Promise<{
+  csi300Bars: Array<{ close: number }> | null;
+  csi1000Bars: Array<{ close: number }> | null;
+  chinextBars: Array<{ close: number }> | null;
+}> {
+  const [csi300Bars, csi1000Bars, chinextBars] = await Promise.all([
+    fetchIndexDailyCloses('sh000300', '1.000300'),
+    fetchIndexDailyCloses('sh000852', '1.000852'),
+    fetchIndexDailyCloses('sz399006', '0.399006'),
+  ]);
+  return { csi300Bars, csi1000Bars, chinextBars };
+}
+
 async function fetchUnadjustedDailyBars(code: string): Promise<StockHistoryPoint[] | null> {
   const tgSym = getTencentSymbol(code);
   try {
     const res = await fetchWithTimeout(
-      `https://web.ifzq.gtimg.cn/appstock/app/kline/kline?param=${tgSym},day,,,90`,
+      `https://web.ifzq.gtimg.cn/appstock/app/kline/kline?param=${tgSym},day,,,240`,
       { cache: 'no-store', headers: REQUEST_HEADERS },
       3_200,
     );
@@ -1491,7 +1551,7 @@ async function fetchUnadjustedDailyBars(code: string): Promise<StockHistoryPoint
   try {
     const secid = `${code.startsWith('6') || code.startsWith('9') ? '1' : '0'}.${code}`;
     const res = await fetchWithTimeout(
-      `https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=${secid}&klt=101&fqt=0&lmt=90&end=20500101&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58`,
+      `https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=${secid}&klt=101&fqt=0&lmt=240&end=20500101&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58`,
       { cache: 'no-store', headers: { ...REQUEST_HEADERS, referer: 'https://quote.eastmoney.com/' } },
       3_200,
     );
@@ -1539,30 +1599,42 @@ export async function hydrateDailyFeaturesForCodes(params: {
   shanghaiHHMM: number;
   t1AsOf?: string;
   t1Features?: Record<string, DailyFeatureMetrics>;
+  t1ChanlunGrafts?: Record<string, ChanlunGraftTag>;
   maxFetch?: number;
   timeBudgetMs?: number;
-}): Promise<{ features: Record<string, DailyFeatureMetrics>; fetchedCount: number }> {
+}): Promise<{
+  features: Record<string, DailyFeatureMetrics>;
+  chanlunGrafts: Record<string, ChanlunGraftTag>;
+  fetchedCount: number;
+}> {
   if (dailyFeatCacheDate !== params.todayDate) {
     dailyFeatCacheDate = params.todayDate;
     dailyFeatCache.clear();
+    chanlunGraftCache.clear();
   }
 
   const out: Record<string, DailyFeatureMetrics> = {};
+  const grafts: Record<string, ChanlunGraftTag> = {};
   const missing: string[] = [];
 
   for (const code of params.codes) {
     const mem = dailyFeatCache.get(code);
+    const memGraft = chanlunGraftCache.get(code);
     if (mem) {
       out[code] = mem;
+      if (memGraft) grafts[code] = memGraft;
       continue;
     }
     const fromT1 = params.t1Features?.[code];
+    const fromT1Graft = params.t1ChanlunGrafts?.[code];
     if (fromT1 && (params.shanghaiHHMM < 1500 || params.t1AsOf === params.todayDate)) {
       out[code] = fromT1;
+      if (fromT1Graft) grafts[code] = fromT1Graft;
       continue;
     }
     if (fromT1 && params.maxFetch === 0) {
       out[code] = fromT1;
+      if (fromT1Graft) grafts[code] = fromT1Graft;
       continue;
     }
     missing.push(code);
@@ -1587,17 +1659,29 @@ export async function hydrateDailyFeaturesForCodes(params: {
         out[code] = feat;
         fetchedCount += 1;
       }
+      const causalBars =
+        params.shanghaiHHMM < 1500 && bars[bars.length - 1]?.tradeDate === params.todayDate
+          ? bars.slice(0, -1)
+          : bars;
+      if (causalBars.length >= 21) {
+        const tag = toChanlunGraftTag(evaluateAShareChanlunGraft(causalBars, code));
+        chanlunGraftCache.set(code, tag);
+        grafts[code] = tag;
+      }
     });
   }
 
-  // Fallback to T-1 feature for any remaining code not fetched within budget
+  // Fallback to T-1 feature & graft for any remaining code not fetched within budget
   for (const code of params.codes) {
     if (!out[code] && params.t1Features?.[code]) {
       out[code] = params.t1Features[code]!;
     }
+    if (!grafts[code] && params.t1ChanlunGrafts?.[code]) {
+      grafts[code] = params.t1ChanlunGrafts[code]!;
+    }
   }
 
-  return { features: out, fetchedCount };
+  return { features: out, chanlunGrafts: grafts, fetchedCount };
 }
 
 function buildCrossRefCandidates(params: {
@@ -1766,6 +1850,36 @@ function buildSnapshotFromT1Freeze(params: {
       ? `当前处于盘前/非交易时段（或已手动切换 T-1 复盘模式），①②⑤ 龙头池与 Bv2 情绪采用全站共享 ${packet.asOf} 收盘定格，并实时叠加最新「☆ 消息评级」与隔夜美股指数。`
       : `实时行情上游暂不可用，已自动无缝切换至全站共享 ${packet.asOf} 收盘定格并叠加最新消息评级，保障盘前/盘后复盘不中断。`;
 
+  // 兼容历史 T-1 快照：若旧快照缺少 marketBreadthThrottle / chanlunGraft，优雅补齐 G3 节流并保留空态回退
+  const marketBreadthThrottle =
+    packet.marketBreadthThrottle ??
+    calcMarketBreadthThrottle({
+      dailyFeatures: packet.dailyFeatures,
+      indices: mergedIndices,
+      sentiment: effectiveSentiment,
+    });
+
+  const packetGrafts = packet.chanlunGrafts;
+  const hydrateSignalGraft = <T extends { code: string; chanlunGraft?: ChanlunGraftTag | null }>(
+    list: T[],
+  ): T[] => {
+    if (!packetGrafts) return list;
+    return list.map((item) =>
+      item.chanlunGraft !== undefined
+        ? item
+        : packetGrafts[item.code]
+          ? { ...item, chanlunGraft: packetGrafts[item.code] }
+          : item,
+    );
+  };
+
+  const flyPoolHydrated = hydrateSignalGraft(packet.flyPool);
+  const prePoolHydrated = hydrateSignalGraft(packet.prePool);
+  const finalPoolHydrated = hydrateSignalGraft(packet.finalPool);
+  const chanlunGraftCoveredCount = packetGrafts
+    ? Object.keys(packetGrafts).length
+    : prePoolHydrated.filter((item) => Boolean(item.chanlunGraft)).length;
+
   return {
     version: 'v2',
     snapshotMode: params.snapshotMode,
@@ -1779,13 +1893,14 @@ function buildSnapshotFromT1Freeze(params: {
     quoteDateUs: params.aux.quoteDateUs,
     policyAudit: auditPolicy(),
     sentiment: effectiveSentiment,
+    marketBreadthThrottle,
     indices: mergedIndices,
     funnelStats: {
       scannedTotal: packet.scannedTotal,
       activeTradedTotal: packet.activeTradedTotal,
-      flyCount: packet.flyPool.length,
+      flyCount: flyPoolHydrated.length,
       geneGate: packet.geneGate,
-      preCount: packet.prePool.length,
+      preCount: prePoolHydrated.length,
       seedCount,
       strongCount,
       startCount,
@@ -1796,17 +1911,18 @@ function buildSnapshotFromT1Freeze(params: {
       intradayTrackCount: packet.intradayPool.length,
       intradayChaseCount,
       intradayDropCount,
-      finalCount: packet.finalPool.length,
+      finalCount: finalPoolHydrated.length,
       finalConfirmedCount,
       finalPositionUsedPct,
       finalPositionCapPct: Math.round(packet.sentiment.adviceMaxPos * 100),
       dailyFeatCoveredCount: Object.keys(packet.dailyFeatures).length,
+      chanlunGraftCoveredCount,
     },
-    flyPool: packet.flyPool,
-    prePool: packet.prePool,
+    flyPool: flyPoolHydrated,
+    prePool: prePoolHydrated,
     auctionPool: packet.auctionPool,
     intradayPool: packet.intradayPool,
-    finalPool: packet.finalPool,
+    finalPool: finalPoolHydrated,
     newsRating: {
       updatedAt: params.aux.updatedAt,
       totalNewsCount: params.aux.news.length,
@@ -1989,12 +2105,14 @@ export async function buildLivePipelinePacket(options?: {
 
   const t1AsOf = options?.t1AsOf ?? options?.t1Packet?.asOf;
   const t1Features = options?.t1Features ?? options?.t1Packet?.dailyFeatures;
+  const t1ChanlunGrafts = options?.t1Packet?.chanlunGrafts;
 
-  // 第一遍先构建 ①② 以确定需要补齐 90 日 K 线特征的核心候选代码（优先 ② 全部）
+  // 第一遍先构建 ①② 以确定需要补齐日 K 特征与缠论结构的核心候选代码（优先 ② 全部）
   const initialPools = buildSignalAndPrePools({
     quotes: effectiveQuotes,
     marketPools,
     dailyFeatures: t1Features ?? {},
+    chanlunGrafts: t1ChanlunGrafts ?? {},
   });
 
   const candidateCodes = Array.from(
@@ -2004,21 +2122,35 @@ export async function buildLivePipelinePacket(options?: {
     ]),
   );
 
-  const { features: dailyFeatures } = await hydrateDailyFeaturesForCodes({
-    codes: candidateCodes,
-    todayDate: clock.date,
-    shanghaiHHMM: clock.hhmm,
-    t1AsOf,
-    t1Features,
-    maxFetch: options?.maxDailyFeatFetch ?? LIVE_DAILY_FEAT_MAX_FETCH,
-    timeBudgetMs: options?.dailyFeatBudgetMs ?? LIVE_DAILY_FEAT_BUDGET_MS,
+  const [{ features: dailyFeatures, chanlunGrafts }, breadthBars] = await Promise.all([
+    hydrateDailyFeaturesForCodes({
+      codes: candidateCodes,
+      todayDate: clock.date,
+      shanghaiHHMM: clock.hhmm,
+      t1AsOf,
+      t1Features,
+      t1ChanlunGrafts,
+      maxFetch: options?.maxDailyFeatFetch ?? LIVE_DAILY_FEAT_MAX_FETCH,
+      timeBudgetMs: options?.dailyFeatBudgetMs ?? LIVE_DAILY_FEAT_BUDGET_MS,
+    }),
+    fetchMarketBreadthIndexBars(),
+  ]);
+
+  const marketBreadthThrottle = calcMarketBreadthThrottle({
+    csi300Bars: breadthBars.csi300Bars ?? undefined,
+    csi1000Bars: breadthBars.csi1000Bars ?? undefined,
+    chinextBars: breadthBars.chinextBars ?? undefined,
+    marketQuotes: eligibleQuotes,
+    dailyFeatures,
+    sentiment,
   });
 
-  // 回填日线特征到 ①②
+  // 回填日线特征与缠论嫁接标签到 ①②
   const { flyPool, prePool, geneGate, activeTradedTotal } = buildSignalAndPrePools({
     quotes: effectiveQuotes,
     marketPools,
     dailyFeatures,
+    chanlunGrafts,
   });
 
   // ③ 竞价辨龙：09:25–09:29 捕获真实 9:25 竞价快照；其余时段用今开价保守还原（P=0）
@@ -2072,6 +2204,7 @@ export async function buildLivePipelinePacket(options?: {
     intradayPool,
     marketPools,
     sentiment,
+    chanlunGrafts,
   });
 
   const packet: PersistedT1FreezePacket = {
@@ -2082,6 +2215,7 @@ export async function buildLivePipelinePacket(options?: {
     scannedTotal: marketRes.quotes.length,
     activeTradedTotal,
     sentiment,
+    marketBreadthThrottle,
     indices: [],
     geneGate,
     flyPool,
@@ -2090,6 +2224,7 @@ export async function buildLivePipelinePacket(options?: {
     intradayPool,
     finalPool,
     dailyFeatures,
+    chanlunGrafts,
   };
 
   return {
@@ -2340,6 +2475,13 @@ export async function getDragonHeadV2Snapshot(options?: {
       quoteDateUs: aux.quoteDateUs,
       policyAudit: auditPolicy(),
       sentiment: packet.sentiment,
+      marketBreadthThrottle:
+        packet.marketBreadthThrottle ??
+        calcMarketBreadthThrottle({
+          dailyFeatures: packet.dailyFeatures,
+          indices: aux.indices,
+          sentiment: packet.sentiment,
+        }),
       indices: aux.indices,
       funnelStats: {
         scannedTotal: packet.scannedTotal,
@@ -2362,6 +2504,7 @@ export async function getDragonHeadV2Snapshot(options?: {
         finalPositionUsedPct,
         finalPositionCapPct: Math.round(packet.sentiment.adviceMaxPos * 100),
         dailyFeatCoveredCount: Object.keys(packet.dailyFeatures).length,
+        chanlunGraftCoveredCount: Object.keys(packet.chanlunGrafts ?? {}).length,
       },
       flyPool: packet.flyPool,
       prePool: packet.prePool,

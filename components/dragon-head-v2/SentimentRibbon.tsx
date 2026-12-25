@@ -3,7 +3,12 @@
 import { RefreshCw } from 'lucide-react';
 
 import type { DragonHeadV2Snapshot } from '@/lib/contracts/dragon-head-v2';
-import { formatPct, pctColorVar, phaseTone } from '@/components/dragon-head-v2/helpers';
+import {
+  breadthRegimeStyle,
+  formatPct,
+  pctColorVar,
+  phaseTone,
+} from '@/components/dragon-head-v2/helpers';
 
 type SentimentRibbonProps = {
   snapshot: DragonHeadV2Snapshot;
@@ -20,8 +25,12 @@ export function SentimentRibbon({
   onChangeMode,
   onRefresh,
 }: SentimentRibbonProps) {
-  const { sentiment, indices, warnings } = snapshot;
+  const { sentiment, marketBreadthThrottle, indices, warnings } = snapshot;
   const tone = phaseTone(sentiment.phase);
+  const g3Tone = marketBreadthThrottle ? breadthRegimeStyle(marketBreadthThrottle.regime) : null;
+  const effectiveCapPct = marketBreadthThrottle
+    ? Math.round(sentiment.adviceMaxPos * marketBreadthThrottle.budgetMultiplier * 100)
+    : Math.round(sentiment.adviceMaxPos * 100);
   const cnIndices = indices.filter((item) => item.group === 'cn');
   const usIndices = indices.filter((item) => item.group === 'us');
 
@@ -262,6 +271,42 @@ export function SentimentRibbon({
               </div>
             ))}
           </div>
+
+          {/* G3 A-Share Market Breadth Risk Throttle */}
+          {marketBreadthThrottle && g3Tone ? (
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs"
+              data-testid="dragon-v2-g3-throttle"
+              style={{ background: 'var(--lift)', borderColor: 'var(--stroke)' }}
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  G3 市场宽度仓位总闸
+                </span>
+                <span
+                  className="rounded border px-2 py-0.5 text-[11px] font-semibold"
+                  data-testid="dragon-v2-g3-regime"
+                  style={{
+                    background: g3Tone.bg,
+                    borderColor: g3Tone.border,
+                    color: g3Tone.text,
+                    fontFamily: 'var(--number)',
+                  }}
+                >
+                  {g3Tone.label} · {marketBreadthThrottle.regimeCn}
+                </span>
+                <span
+                  className="text-[11px]"
+                  style={{ fontFamily: 'var(--number)', color: 'var(--text-secondary)' }}
+                >
+                  宽度分 {marketBreadthThrottle.breadthScore}/100 · 执行上限 ≤{effectiveCapPct}%
+                </span>
+              </div>
+              <p className="w-full text-[11px] leading-4" style={{ color: 'var(--text-muted)' }}>
+                {marketBreadthThrottle.reason} · {marketBreadthThrottle.qimenPolicyNote}
+              </p>
+            </div>
+          ) : null}
 
           {/* A-share + Overnight US Indices Strip */}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border px-3 py-2 text-xs" style={{ background: 'var(--nav)', borderColor: 'var(--stroke)' }}>

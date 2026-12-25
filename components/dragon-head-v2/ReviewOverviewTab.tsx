@@ -8,6 +8,7 @@ import type {
   DragonHeadV2Snapshot,
   DragonTierKey,
 } from '@/lib/contracts/dragon-head-v2';
+import { ChanlunGraftBadge } from '@/components/dragon-head-v2/ChanlunGraftBadge';
 import {
   formatFlowYuan,
   formatPct,
@@ -322,6 +323,7 @@ export function ReviewOverviewTab({
                 <th className="px-2 py-2">代码 / 名称</th>
                 <th className="px-2 py-2">档位 / 信号</th>
                 <th className="px-2 py-2">行业 / 阶段</th>
+                <th className="px-2 py-2">缠论结构 / 实损防守</th>
                 <th className="px-2 py-2 text-right">现价 / 涨幅</th>
                 <th className="px-2 py-2 text-right">基因分</th>
                 <th className="px-2 py-2 text-right">换手 / 量比 / 成交</th>
@@ -371,6 +373,9 @@ export function ReviewOverviewTab({
                         {item.dailyFeat?.stage?.t ?? '—'}
                         {item.dailyFeat?.dualStrong ? ' · 双强✓' : ''}
                       </div>
+                    </td>
+                    <td className="px-2 py-2.5">
+                      <ChanlunGraftBadge graft={item.chanlunGraft} layout="table" />
                     </td>
                     <td className="px-2 py-2.5 text-right" style={{ fontFamily: 'var(--number)' }}>
                       <div style={{ color: 'var(--text-primary)' }}>{formatPrice(item.price)}</div>
@@ -466,6 +471,7 @@ export function ReviewOverviewTab({
                       {item.industry} · {item.sigLabel}
                       {item.dailyFeat?.stage ? ` · ${item.dailyFeat.stage.t}` : ''}
                     </p>
+                    <ChanlunGraftBadge graft={item.chanlunGraft} layout="card" />
                   </div>
                   <div className="text-right" style={{ fontFamily: 'var(--number)' }}>
                     <div className="text-sm font-semibold" style={{ color: pctColorVar(item.pct) }}>
@@ -652,6 +658,8 @@ export function ReviewOverviewTab({
                       严门槛 {item.strictGate.passed}/{item.strictGate.total}
                     </span>
                   </div>
+
+                  <ChanlunGraftBadge graft={item.chanlunGraft} layout="card" />
 
                   <div className="mt-2 flex items-center justify-between text-[11px]" style={{ fontFamily: 'var(--number)', color: 'var(--text-muted)' }}>
                     <span>

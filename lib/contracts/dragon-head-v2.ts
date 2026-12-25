@@ -1,3 +1,4 @@
+import type { ChanlunBspType, ChanlunGraftVerdict } from '@/lib/chanlun/engine';
 import type { Market } from '@/lib/contracts/qimen';
 
 export type DragonHeadV2SnapshotMode =
@@ -23,6 +24,41 @@ export type ZtKind = 'zt' | 'zb' | 'db' | 'none';
 export type NewsRatingLevel = 's' | 'a' | 'b' | 'c' | 'n';
 
 export type StageKey = 'brk' | 'dull' | 'up' | 'test' | 'base' | 'norm';
+
+export type MarketBreadthRegime = 'RISK_ON' | 'CAUTION' | 'RISK_OFF';
+
+export type MarketBreadthPillarStatus = {
+  csi300Ok: boolean | null;
+  smallGrowthOk: boolean | null;
+  breadthOk: boolean | null;
+  ma20BreadthPct: number | null;
+  pillarsPassed: number;
+  pillarsEvaluated: number;
+};
+
+export type MarketBreadthThrottle = {
+  regime: MarketBreadthRegime;
+  regimeCn: '进攻' | '半仓' | '防守';
+  budgetMultiplier: 1 | 0.5 | 0.3;
+  breadthScore: number;
+  reason: string;
+  qimenPolicyNote: string;
+  pillars: MarketBreadthPillarStatus;
+};
+
+export type ChanlunGraftTag = {
+  latestBuyType: ChanlunBspType | null;
+  latestBuyDate: string | null;
+  signalAgeDays: number | null;
+  pivotStopPx: number | null;
+  stopWidthPct: number | null;
+  trendDefensePx: number | null;
+  limitUpLocked: boolean;
+  firstYinPullback: boolean;
+  zgBreakout: boolean;
+  graftVerdict: ChanlunGraftVerdict;
+  summaryTag: string;
+};
 
 export type DragonHeadV2Policy = {
   gene: { floor: number; topRatio: number };
@@ -266,6 +302,7 @@ export type SignalPoolStock = {
   lbc: number;
   ztKind: ZtKind;
   dailyFeat: DailyFeatureMetrics | null;
+  chanlunGraft?: ChanlunGraftTag | null;
 };
 
 export type AuctionGradeItem = {
@@ -405,6 +442,7 @@ export type FinalDragonItem = {
   prob6: Prob6Result | null;
   kangdie: number | null;
   dailyFeat: DailyFeatureMetrics | null;
+  chanlunGraft?: ChanlunGraftTag | null;
 };
 
 export type NewsItem = {
@@ -521,6 +559,7 @@ export type DragonHeadV2Snapshot = {
   quoteDateUs: string | null;
   policyAudit: PolicyAuditResult;
   sentiment: Bv2Sentiment;
+  marketBreadthThrottle?: MarketBreadthThrottle;
   indices: MarketIndexQuote[];
   funnelStats: {
     scannedTotal: number;
@@ -543,6 +582,7 @@ export type DragonHeadV2Snapshot = {
     finalPositionUsedPct: number;
     finalPositionCapPct: number;
     dailyFeatCoveredCount: number;
+    chanlunGraftCoveredCount?: number;
   };
   flyPool: SignalPoolStock[];
   prePool: SignalPoolStock[];
@@ -590,5 +630,7 @@ export type PersistedT1FreezePacket = {
   intradayPool: IntradayTrackItem[];
   finalPool: FinalDragonItem[];
   dailyFeatures: Record<string, DailyFeatureMetrics>;
+  chanlunGrafts?: Record<string, ChanlunGraftTag>;
+  marketBreadthThrottle?: MarketBreadthThrottle;
   sectorFlows?: Record<string, NewsDirectionSectorFlow>;
 };

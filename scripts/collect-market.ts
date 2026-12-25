@@ -4,11 +4,12 @@ import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { buildMarketStockPool } from '@/lib/services/market-screen';
 import { buildScanSnapshot } from '@/lib/services/tdx-scan';
-import { getStockDailyHistory } from '@/lib/services/stock-history';
+import { getStockDailyHistory, type StockHistoryPoint } from '@/lib/services/stock-history';
 import { filterLimitUpStocks } from '@/lib/services/limit-up';
 import { getShanghaiDateString, shiftDateString } from '@/lib/utils/date';
 import { assertLiveLimitUpGenerationSource } from '@/lib/fallback-data/generation';
 import { mapWithConcurrency } from '@/lib/utils/async';
+import { fetchWithTimeout } from '@/lib/utils/fetch';
 import type { Market } from '@/lib/contracts/qimen';
 
 const instruments: [string, Market, string][] = [
@@ -17,6 +18,125 @@ const instruments: [string, Market, string][] = [
   ['399006', 'SZ', '创业板指'],
   ['000688', 'SH', '科创50'],
 ];
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function withRetry<T>(
+  label: string,
+  task: () => Promise<T>,
+  attempts = 3,
+  baseDelayMs = 800,
+): Promise<T> {
+  let lastError: unknown;
+  for (let i = 1; i <= attempts; i += 1) {
+    try {
+      return await task();
+    } catch (error) {
+      lastError = error;
+      if (i < attempts) {
+        console.warn(
+          `[collect-market] ${label} 第 ${i}/${attempts} 次失败，重试中:`,
+          error instanceof Error ? error.message : String(error),
+        );
+        await sleep(baseDelayMs * i);
+      }
+    }
+  }
+  throw lastError;
+}
+
+async function fetchTencentDailyFallback(
+  code: string,
+  market: Market,
+  begDashed: string,
+  endDashed: string,
+  count = 420,
+): Promise<StockHistoryPoint[]> {
+  const prefix = market === 'SH' || market === 'STAR' ? 'sh' : market === 'BJ' ? 'bj' : 'sz';
+  const sym = `${prefix}${code}`;
+  const url = `https://web.ifzq.gtimg.cn/appstock/app/newfqkline/get?param=${sym},day,,,${count},qfq`;
+  const res = await fetchWithTimeout(
+    url,
+    {
+      cache: 'no-store',
+      headers: {
+        accept: 'application/json,text/plain,*/*',
+        'user-agent': 'Mozilla/5.0',
+      },
+    },
+    10_000,
+  );
+  if (!res.ok) throw Error(`tencent_fallback_http_${res.status}`);
+  const payload = (await res.json()) as {
+    data?: Record<string, { qfqday?: unknown[][]; day?: unknown[][] }>;
+  };
+  const rows = payload.data?.[sym]?.qfqday ?? payload.data?.[sym]?.day ?? [];
+  const points: StockHistoryPoint[] = [];
+  for (const row of rows) {
+    const tradeDate = String(row[0] ?? '').trim();
+    const open = Number(row[1]);
+    const close = Number(row[2]);
+    const high = Number(row[3]);
+    const low = Number(row[4]);
+    const volume = Number(row[5]);
+    if (
+      /^\d{4}-\d{2}-\d{2}$/.test(tradeDate) &&
+      tradeDate >= begDashed &&
+      tradeDate <= endDashed &&
+      Number.isFinite(open) &&
+      Number.isFinite(close) &&
+      Number.isFinite(high) &&
+      Number.isFinite(low) &&
+      Number.isFinite(volume)
+    ) {
+      points.push({
+        tradeDate,
+        open,
+        close,
+        high,
+        low,
+        volume,
+        amount: Math.round(close * volume * 100),
+      });
+    }
+  }
+  if (points.length === 0) throw Error(`tencent_fallback_empty_${sym}`);
+  return points;
+}
+
+async function getResilientHistory(
+  code: string,
+  market: Market,
+  begDashed: string,
+  endDashed: string,
+  label: string,
+): Promise<StockHistoryPoint[]> {
+  try {
+    return await withRetry(
+      `${label}(主链路)`,
+      () =>
+        getStockDailyHistory(code, market, {
+          beg: begDashed.replaceAll('-', ''),
+          end: endDashed.replaceAll('-', ''),
+        }),
+      2,
+      700,
+    );
+  } catch (primaryErr) {
+    console.warn(
+      `[collect-market] ${label} 主链路失败，切换腾讯日K兜底:`,
+      primaryErr instanceof Error ? primaryErr.message : String(primaryErr),
+    );
+    return withRetry(
+      `${label}(腾讯兜底)`,
+      () => fetchTencentDailyFallback(code, market, begDashed, endDashed),
+      3,
+      900,
+    );
+  }
+}
 
 async function collect() {
   const now = new Date();
@@ -30,10 +150,13 @@ async function collect() {
   const end = hour < 16 ? shiftDateString(date, -1) : date;
   const indices = await Promise.all(
     instruments.map(async ([code, market, name]) => {
-      const history = await getStockDailyHistory(code, market, {
-        beg: shiftDateString(end, -110).replaceAll('-', ''),
-        end: end.replaceAll('-', ''),
-      });
+      const history = await getResilientHistory(
+        code,
+        market,
+        shiftDateString(end, -110),
+        end,
+        `指数 ${name}`,
+      );
       const rows = history.filter((r) => r.tradeDate <= end).slice(-45);
       if (
         rows.length < 30 ||
@@ -101,14 +224,24 @@ async function collect() {
     pageSize: 200,
     endDate: asOf,
   };
-  const first = await filterLimitUpStocks(limitRequest);
+  const first = await withRetry(
+    '涨停池首页',
+    () => filterLimitUpStocks(limitRequest),
+    3,
+    1_000,
+  );
   assertLiveLimitUpGenerationSource(first);
   if (first.filterDate !== asOf || !first.total) throw Error('涨停数据不同步');
   const pages = await mapWithConcurrency(
     Array.from({ length: Math.ceil(first.total / 200) - 1 }, (_, i) => i + 2),
     2,
     async (page) => {
-      const chunk = await filterLimitUpStocks({ ...limitRequest, page });
+      const chunk = await withRetry(
+        `涨停池第${page}页`,
+        () => filterLimitUpStocks({ ...limitRequest, page }),
+        3,
+        1_000,
+      );
       assertLiveLimitUpGenerationSource(chunk);
       if (chunk.filterDate !== asOf || chunk.total !== first.total)
         throw Error('涨停分页数据有变化');
@@ -159,10 +292,13 @@ async function collect() {
   for (const code of ['600519', '000001', '300750']) {
     const stock = stocks.find((s) => s.code === code);
     if (!stock) continue;
-    const bars = await getStockDailyHistory(code, stock.market, {
-      beg: shiftDateString(asOf, -425),
-      end: asOf,
-    });
+    const bars = await getResilientHistory(
+      code,
+      stock.market,
+      shiftDateString(asOf, -425),
+      asOf,
+      `基准个股 ${code}`,
+    );
     history[code] = bars.filter((b) => b.tradeDate <= asOf).slice(-241);
   }
   const packet = {
