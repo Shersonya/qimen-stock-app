@@ -1,7 +1,7 @@
 'use client';
 
 import { usePathname } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 
 import { BatchDiagnosisPanel } from '@/components/BatchDiagnosisPanel';
@@ -10,7 +10,7 @@ import { ErrorNotice } from '@/components/ErrorNotice';
 import { PoolManagerPanel } from '@/components/PoolManagerPanel';
 import { useWorkspaceSettings } from '@/components/providers/WorkspaceSettingsProvider';
 import { useIsMobileViewport } from '@/components/useIsMobileViewport';
-import { requestBatchDiagnosis } from '@/lib/client-api';
+import { requestBatchDiagnosis, requestDragonHeadV2Snapshot } from '@/lib/client-api';
 import { useToast } from '@/lib/hooks/use-toast';
 import type { ApiError } from '@/lib/contracts/qimen';
 import {
@@ -32,16 +32,20 @@ import {
   exportPool,
   getActivePool,
   getAllPools,
+  getAutoSyncDragonPoolEnabled,
+  getLastAutoSyncDragonPoolAsOf,
   getSnapshots,
   importPool,
   removeFromPool,
   restoreRemovedStock,
   saveSnapshot,
   setActivePool,
+  setAutoSyncDragonPoolEnabled,
+  syncDragonHeadChanlunToPool,
   addToPool,
 } from '@/lib/services/stock-pool';
 import { toApiError } from '@/lib/utils/api-error';
-import { buildDiagnosisPath } from '@/lib/ui';
+import { buildChanlunPath, buildDiagnosisPath } from '@/lib/ui';
 
 type StockPoolPageClientProps = {
   demoMode?: boolean;
@@ -166,9 +170,17 @@ export function StockPoolPageClient({
     stockCodes: string[];
   } | null>(null);
   const [mobileSection, setMobileSection] = useState<MobileSection>('manager');
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState<boolean>(() =>
+    getAutoSyncDragonPoolEnabled(),
+  );
+  const [isSyncingDragonPool, setIsSyncingDragonPool] = useState(false);
+  const [lastSyncAsOf, setLastSyncAsOf] = useState<string | null>(() =>
+    getLastAutoSyncDragonPoolAsOf(),
+  );
+  const hasAutoSyncedOnMountRef = useRef(false);
   const isMobileViewport = useIsMobileViewport();
 
-  function syncPoolState(seedDemo = false) {
+  const syncPoolState = useCallback((seedDemo = false) => {
     cleanupExpiredData();
 
     if (seedDemo && getAllPools().length === 0) {
@@ -194,6 +206,8 @@ export function StockPoolPageClient({
     setPools(nextPools);
     setActivePoolState(nextActivePool);
     setSnapshots(nextSnapshots);
+    setAutoSyncEnabled(getAutoSyncDragonPoolEnabled());
+    setLastSyncAsOf(getLastAutoSyncDragonPoolAsOf());
     setSelectedCodes((current) =>
       current.filter((stockCode) =>
         Boolean(nextActivePool?.stocks.some((stock) => stock.stockCode === stockCode)),
@@ -208,17 +222,75 @@ export function StockPoolPageClient({
         ? current
         : nextSnapshots[0]!.snapshotId;
     });
-  }
+  }, []);
+
+  const syncTodayDragonChanlun = useCallback(
+    async (options: { force?: boolean; silent?: boolean } = {}) => {
+      if (typeof requestDragonHeadV2Snapshot !== 'function') {
+        return;
+      }
+
+      setIsSyncingDragonPool(true);
+      try {
+        const snapshot = await requestDragonHeadV2Snapshot({ mode: 'auto' });
+        const result = syncDragonHeadChanlunToPool(snapshot, {
+          force: options.force,
+          respectPreference: !options.force,
+        });
+        syncPoolState();
+        if (result.synced && result.pool) {
+          setLastSyncAsOf(result.asOf);
+          if (!options.silent) {
+            setToastMessage(
+              `已同步 ${result.asOf} 龙头×缠论精选 Top ${result.totalSelected} 至「${result.pool.name}」（新增 ${result.addedCount} / 刷新 ${result.updatedCount}）。`,
+            );
+          }
+        } else if (!options.silent) {
+          setToastMessage('当前快照暂无新的龙头×缠论标的需要同步。');
+        }
+      } catch (nextError) {
+        if (!options.silent) {
+          setError(
+            toApiError(nextError, 'API_ERROR', '同步今日龙头×缠论精选失败，请稍后重试。'),
+          );
+        }
+      } finally {
+        setIsSyncingDragonPool(false);
+      }
+    },
+    [setToastMessage, syncPoolState],
+  );
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       syncPoolState(demoMode);
+      if (
+        !demoMode &&
+        !hasAutoSyncedOnMountRef.current &&
+        getAutoSyncDragonPoolEnabled() &&
+        typeof requestDragonHeadV2Snapshot === 'function'
+      ) {
+        hasAutoSyncedOnMountRef.current = true;
+        void syncTodayDragonChanlun({ force: false, silent: true });
+      }
     }, 0);
 
     return () => {
       window.clearTimeout(timer);
     };
-  }, [demoMode]);
+  }, [demoMode, syncPoolState, syncTodayDragonChanlun]);
+
+  function handleToggleAutoSync() {
+    const next = !autoSyncEnabled;
+    setAutoSyncDragonPoolEnabled(next);
+    setAutoSyncEnabled(next);
+    if (next) {
+      showToast('已开启龙头×缠论自动入池。');
+      void syncTodayDragonChanlun({ force: false, silent: false });
+    } else {
+      showToast('已暂停龙头×缠论自动入池，仍可随时点击「立即同步今日精选」。');
+    }
+  }
 
   const comparisonData = useMemo(() => createComparisonTableData(activePool), [activePool]);
   const staleCount = useMemo(
@@ -579,10 +651,40 @@ export function StockPoolPageClient({
             汇总不同策略发现的标的，统一完成批量诊断、历史对比和人工复核。
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="mystic-chip">{demoMode ? '演示股票池已就绪' : '仅保存在当前设备'}</span>
-          <span className="mystic-chip">批量诊断</span>
-          <span className="mystic-chip">快照对比</span>
+          <button
+            aria-pressed={autoSyncEnabled}
+            className="mystic-chip"
+            data-testid="pool-auto-sync-toggle"
+            onClick={handleToggleAutoSync}
+            style={
+              autoSyncEnabled
+                ? {
+                    background: 'var(--tint)',
+                    borderColor: 'var(--jade)',
+                    color: 'var(--jade)',
+                  }
+                : undefined
+            }
+            type="button"
+          >
+            龙头×缠论自动入池：{autoSyncEnabled ? '已开启' : '已暂停'}
+          </button>
+          <button
+            className="mystic-button-secondary px-3 py-1.5 text-xs"
+            data-testid="pool-sync-now-btn"
+            disabled={isSyncingDragonPool}
+            onClick={() => void syncTodayDragonChanlun({ force: true, silent: false })}
+            type="button"
+          >
+            {isSyncingDragonPool ? '同步中…' : '立即同步今日精选'}
+          </button>
+          {lastSyncAsOf ? (
+            <span className="mystic-chip" data-testid="pool-last-sync-asof">
+              同步基准 {lastSyncAsOf}
+            </span>
+          ) : null}
         </div>
       </header>
 
@@ -666,6 +768,7 @@ export function StockPoolPageClient({
             {mobileSection === 'manager' ? (
               <PoolManagerPanel
                 activePool={activePool}
+                getChanlunHref={(stockCode) => buildChanlunPath(stockCode, pathname)}
                 getDiagnosisHref={(stockCode) => buildDiagnosisPath(stockCode, pathname)}
                 importValue={importValue}
                 isDiagnosing={isRunningDiagnosis}
@@ -858,6 +961,7 @@ export function StockPoolPageClient({
           <div className="mt-6 min-w-0" id="pool-manager-section">
             <PoolManagerPanel
               activePool={activePool}
+              getChanlunHref={(stockCode) => buildChanlunPath(stockCode, pathname)}
               getDiagnosisHref={(stockCode) => buildDiagnosisPath(stockCode, pathname)}
               importValue={importValue}
               isDiagnosing={isRunningDiagnosis}

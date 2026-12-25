@@ -104,3 +104,13 @@ export function buildDiagnosisPath(stockCode: string, fromPath?: string) {
 
   return query ? `/diagnosis/${stockCode}?${query}` : `/diagnosis/${stockCode}`;
 }
+
+export function buildChanlunPath(stockCode: string, fromPath?: string) {
+  const params = new URLSearchParams({ code: stockCode });
+
+  if (fromPath) {
+    params.set('from', fromPath);
+  }
+
+  return `/chanlun?${params.toString()}`;
+}

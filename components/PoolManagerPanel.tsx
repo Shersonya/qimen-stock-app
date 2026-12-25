@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 
+import { ChanlunGraftBadge } from '@/components/dragon-head-v2/ChanlunGraftBadge';
 import type {
   DragonHeadManualReviewStatus,
   StockPool,
@@ -17,6 +18,7 @@ type PoolManagerPanelProps = {
   isImportOpen?: boolean;
   isDiagnosing?: boolean;
   getDiagnosisHref: (stockCode: string) => string;
+  getChanlunHref?: (stockCode: string) => string;
   onNewPoolNameChange: (value: string) => void;
   onCreatePool: () => void;
   onSelectPool: (poolId: string) => void;
@@ -66,10 +68,30 @@ function formatAddReason(pool: StockPool['stocks'][number]) {
       return pool.addSource ?? `涨停 ${pool.limitUpCount ?? 0} 次`;
     case 'tdx_signal':
       return pool.addSource ?? '通达信策略';
+    case 'dragon_chanlun_auto':
+      return pool.addSource ?? '龙头×缠论自动';
     case 'dragon_head':
       return pool.addSource ?? `龙头博弈 / ${(pool.dragonHeadTags ?? []).join(' / ') || '候选观察'}`;
     default:
       return pool.addSource ?? '手动加入';
+  }
+}
+
+function getSourceBadge(pool: StockPool['stocks'][number]): {
+  label: string;
+  tone: 'auto' | 'dragon' | 'tdx' | 'limit' | 'manual';
+} {
+  switch (pool.addReason) {
+    case 'dragon_chanlun_auto':
+      return { label: '龙头×缠论自动', tone: 'auto' };
+    case 'dragon_head':
+      return { label: '龙头博弈', tone: 'dragon' };
+    case 'tdx_signal':
+      return { label: 'TDX信号', tone: 'tdx' };
+    case 'limit_up':
+      return { label: '涨停追踪', tone: 'limit' };
+    default:
+      return { label: '手动加入', tone: 'manual' };
   }
 }
 
@@ -102,6 +124,7 @@ export function PoolManagerPanel({
   isImportOpen = false,
   isDiagnosing = false,
   getDiagnosisHref,
+  getChanlunHref = (stockCode: string) => `/chanlun?code=${stockCode}`,
   onNewPoolNameChange,
   onCreatePool,
   onSelectPool,
@@ -121,6 +144,48 @@ export function PoolManagerPanel({
   const selectedSet = new Set(selectedCodes);
   const stockCount = activePool?.stocks.length ?? 0;
   const allSelected = stockCount > 0 && selectedCodes.length === stockCount;
+
+  function renderSourceTag(stock: StockPool['stocks'][number]) {
+    const badge = getSourceBadge(stock);
+    const badgeStyle =
+      badge.tone === 'auto'
+        ? {
+            background: 'var(--tint)',
+            borderColor: 'var(--jade)',
+            color: 'var(--jade)',
+          }
+        : badge.tone === 'dragon'
+          ? {
+              background: 'color-mix(in srgb, var(--gold) 15%, transparent)',
+              borderColor: 'color-mix(in srgb, var(--gold) 50%, var(--stroke))',
+              color: 'var(--gold)',
+            }
+          : {
+              background: 'var(--lift)',
+              borderColor: 'var(--stroke)',
+              color: 'var(--text-secondary)',
+            };
+
+    return (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span
+          className="inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-semibold"
+          data-testid={`pool-source-tag-${stock.stockCode}`}
+          style={badgeStyle}
+        >
+          {badge.label}
+        </span>
+        {stock.addedAsOf ? (
+          <span
+            className="text-[10px]"
+            style={{ fontFamily: 'var(--number)', color: 'var(--text-muted)' }}
+          >
+            {stock.addedAsOf}
+          </span>
+        ) : null}
+      </div>
+    );
+  }
 
   function renderDragonHeadReview(stock: StockPool['stocks'][number]) {
     const review = stock.dragonHeadReview;
@@ -332,12 +397,20 @@ export function PoolManagerPanel({
 
                       <div className="mt-4 grid gap-3">
                         <div className="rounded-2xl border border-white/10 bg-black/10 px-3 py-3">
-                          <p className="text-xs uppercase tracking-[0.18em] text-[var(--text-muted)]">
-                            加入来源
-                          </p>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-xs uppercase tracking-[0.18em] text-[var(--text-muted)]">
+                              加入来源
+                            </p>
+                            {renderSourceTag(stock)}
+                          </div>
                           <p className="mt-2 text-sm leading-6 text-[var(--text-secondary)]">
                             {formatAddReason(stock)}
                           </p>
+                          {stock.chanlunGraft ? (
+                            <div className="mt-2 border-t border-white/10 pt-2">
+                              <ChanlunGraftBadge graft={stock.chanlunGraft} layout="card" />
+                            </div>
+                          ) : null}
                         </div>
                         <div className="grid gap-3 sm:grid-cols-2">
                           <div className="rounded-2xl border border-white/10 bg-black/10 px-3 py-3">
@@ -361,6 +434,12 @@ export function PoolManagerPanel({
                       </div>
 
                       <div className="mt-4 flex flex-wrap gap-2">
+                        <Link
+                          className="mystic-button-secondary"
+                          href={getChanlunHref(stock.stockCode)}
+                        >
+                          缠论工作台
+                        </Link>
                         <Link
                           className="mystic-button-secondary"
                           href={getDiagnosisHref(stock.stockCode)}
@@ -403,6 +482,7 @@ export function PoolManagerPanel({
                         <th>代码</th>
                         <th>名称</th>
                         <th>来源</th>
+                        <th>缠论结构 / 实损防守</th>
                         <th>加入日</th>
                         <th>诊断评级</th>
                         <th>操作</th>
@@ -429,13 +509,29 @@ export function PoolManagerPanel({
                             </div>
                           </td>
                           <td>
-                            <div>{formatAddReason(stock)}</div>
+                            {renderSourceTag(stock)}
+                            <div className="mt-1 text-xs text-[var(--text-secondary)]">
+                              {formatAddReason(stock)}
+                            </div>
                             {renderDragonHeadReview(stock)}
+                          </td>
+                          <td>
+                            {stock.chanlunGraft ? (
+                              <ChanlunGraftBadge graft={stock.chanlunGraft} layout="table" />
+                            ) : (
+                              <span className="text-xs text-[var(--text-muted)]">待同步</span>
+                            )}
                           </td>
                           <td>{stock.addDate}</td>
                           <td>{formatDiagnosisLabel(stock)}</td>
                           <td>
                             <div className="flex flex-wrap gap-2">
+                              <Link
+                                className="mystic-button-secondary"
+                                href={getChanlunHref(stock.stockCode)}
+                              >
+                                缠论工作台
+                              </Link>
                               <Link
                                 className="mystic-button-secondary"
                                 href={getDiagnosisHref(stock.stockCode)}

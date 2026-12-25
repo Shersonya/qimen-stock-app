@@ -1,3 +1,5 @@
+import type { ChanlunGraftTag } from '@/lib/contracts/dragon-head-v2';
+
 export type DragonHeadMarket = 'SH' | 'SZ' | 'CYB' | 'STAR' | 'BJ';
 
 export type DragonHeadMode =
@@ -127,6 +129,7 @@ export type DragonHeadCandidate = {
   canAddToPool: boolean;
   reviewFlags: string[];
   strength: StrengthScoreResult;
+  chanlunGraft?: ChanlunGraftTag | null;
 };
 
 export type DragonHeadMonitorResponse = {

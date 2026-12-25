@@ -275,6 +275,7 @@ export function toDragonHeadPoolCandidate(input: {
   extraTags?: string[];
   score?: number;
   lbc?: number;
+  chanlunGraft?: ChanlunGraftTag | null;
 }): DragonHeadCandidate {
   const signalTags = Array.from(
     new Set([input.stageTag, ...(input.extraTags ?? [])].filter(Boolean)),
@@ -302,5 +303,6 @@ export function toDragonHeadPoolCandidate(input: {
       confidence: 1,
       sourceStatus: [],
     },
+    ...(input.chanlunGraft ? { chanlunGraft: input.chanlunGraft } : {}),
   };
 }

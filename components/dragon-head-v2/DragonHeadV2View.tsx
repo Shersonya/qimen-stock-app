@@ -19,12 +19,19 @@ import { requestDragonHeadV2Snapshot } from '@/lib/client-api';
 import type { DragonHeadCandidate } from '@/lib/contracts/dragon-head';
 import type { DragonHeadV2Snapshot } from '@/lib/contracts/dragon-head-v2';
 import type { ApiError } from '@/lib/contracts/qimen';
+import type { StockPool } from '@/lib/contracts/strategy';
+import {
+  getAutoSyncDragonPoolEnabled,
+  setAutoSyncDragonPoolEnabled,
+  syncDragonHeadChanlunToPool,
+} from '@/lib/services/stock-pool';
 import { toApiError } from '@/lib/utils/api-error';
 
 type DragonHeadV2ViewProps = {
   poolCodeSet: Set<string>;
   onAddStock: (candidate: DragonHeadCandidate) => void;
   onAddAllStocks: (candidates: DragonHeadCandidate[]) => void;
+  onPoolSynced?: (pool: StockPool) => void;
 };
 
 const SUB_TABS: Array<{ id: DragonV2SubTab; label: string; shortLabel: string }> = [
@@ -41,6 +48,7 @@ export function DragonHeadV2View({
   poolCodeSet,
   onAddStock,
   onAddAllStocks,
+  onPoolSynced,
 }: DragonHeadV2ViewProps) {
   const [activeTab, setActiveTab] = useState<DragonV2SubTab>('overview');
   const [requestMode, setRequestMode] = useState<'auto' | 't1'>('auto');
@@ -49,7 +57,33 @@ export function DragonHeadV2View({
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState<boolean>(() =>
+    getAutoSyncDragonPoolEnabled(),
+  );
+  const [autoSyncSummary, setAutoSyncSummary] = useState<string | null>(null);
   const hasSnapshotRef = useRef(false);
+  const autoSyncedAsOfRef = useRef<string | null>(null);
+
+  const runPoolSync = useCallback(
+    (
+      nextSnapshot: DragonHeadV2Snapshot,
+      options: { force?: boolean; respectPreference?: boolean } = {},
+    ) => {
+      const result = syncDragonHeadChanlunToPool(nextSnapshot, {
+        force: options.force,
+        respectPreference: options.respectPreference ?? true,
+      });
+      if (result.synced && result.pool) {
+        onPoolSynced?.(result.pool);
+        autoSyncedAsOfRef.current = result.asOf;
+        setAutoSyncSummary(
+          `已按 ${result.asOf} 同步 Top ${result.totalSelected} 龙头×缠论标的至「${result.pool.name}」（新增 ${result.addedCount} / 刷新 ${result.updatedCount}，严格去重）`,
+        );
+      }
+      return result;
+    },
+    [onPoolSynced],
+  );
 
   const loadSnapshot = useCallback(async (mode: 'auto' | 't1', refresh = false) => {
     if (hasSnapshotRef.current) {
@@ -76,6 +110,46 @@ export function DragonHeadV2View({
   useEffect(() => {
     void loadSnapshot(requestMode, false);
   }, [loadSnapshot, requestMode]);
+
+  useEffect(() => {
+    if (!snapshot || !autoSyncEnabled) {
+      return;
+    }
+    if (autoSyncedAsOfRef.current === `${snapshot.asOf}:${snapshot.generatedAt}`) {
+      return;
+    }
+    const result = runPoolSync(snapshot, { respectPreference: true });
+    if (result.synced) {
+      autoSyncedAsOfRef.current = `${snapshot.asOf}:${snapshot.generatedAt}`;
+    }
+  }, [autoSyncEnabled, runPoolSync, snapshot]);
+
+  function handleToggleAutoSync() {
+    const next = !autoSyncEnabled;
+    setAutoSyncDragonPoolEnabled(next);
+    setAutoSyncEnabled(next);
+    if (next && snapshot) {
+      const result = runPoolSync(snapshot, { respectPreference: false });
+      if (result.synced) {
+        setFeedback(`已恢复龙头×缠论自动入池，并同步 ${result.asOf} 精选 Top ${result.totalSelected}。`);
+      }
+    } else {
+      setAutoSyncSummary('自动入池已暂停；点击「立即同步今日精选」仍可手动触发同步。');
+      setFeedback('已暂停龙头×缠论自动入池，原有股票池记录保持不变。');
+    }
+  }
+
+  function handleSyncNow() {
+    if (!snapshot) return;
+    const result = runPoolSync(snapshot, { force: true, respectPreference: false });
+    if (result.synced && result.pool) {
+      setFeedback(
+        `已立即同步 ${result.asOf} 龙头×缠论精选至「${result.pool.name}」（新增 ${result.addedCount} / 原位刷新 ${result.updatedCount}）。`,
+      );
+    } else {
+      setFeedback('当前快照暂无可同步的龙头×缠论候选标的。');
+    }
+  }
 
   function handleAddSingle(candidate: DragonHeadCandidate) {
     onAddStock(candidate);
@@ -137,9 +211,13 @@ export function DragonHeadV2View({
   return (
     <div className="mt-5 space-y-4" data-testid="dragon-head-native-v2">
       <SentimentRibbon
+        autoSyncEnabled={autoSyncEnabled}
+        autoSyncSummary={autoSyncSummary}
         isRefreshing={isRefreshing}
         onChangeMode={(nextMode) => setRequestMode(nextMode)}
         onRefresh={() => void loadSnapshot(requestMode, true)}
+        onSyncNow={handleSyncNow}
+        onToggleAutoSync={handleToggleAutoSync}
         requestMode={requestMode}
         snapshot={snapshot}
       />
