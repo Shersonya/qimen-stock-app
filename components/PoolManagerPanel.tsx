@@ -196,57 +196,56 @@ export function PoolManagerPanel({
 
     return (
       <div
-        className="mt-3 rounded-2xl border border-white/10 bg-black/10 px-3 py-3"
+        className="mt-2 rounded-xl border border-white/10 bg-black/10 px-2.5 py-2"
         data-testid={`dragon-head-review-${stock.stockCode}`}
       >
-        <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
-          <span className="mystic-chip">龙头 {review.strengthScore} 分</span>
-          <span className="mystic-chip">数据可信度 {Math.round(review.confidence * 100)}%</span>
-          <span className="mystic-chip">{formatManualStatus(review.manualStatus)}</span>
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+          <span className="rounded border border-white/10 bg-black/20 px-1.5 py-0.5">
+            龙头 {review.strengthScore} 分
+          </span>
+          <span className="rounded border border-white/10 bg-black/20 px-1.5 py-0.5">
+            数据可信度 {Math.round(review.confidence * 100)}%
+          </span>
+          <span className="rounded border border-white/10 bg-black/20 px-1.5 py-0.5">
+            {formatManualStatus(review.manualStatus)}
+          </span>
         </div>
-        <p className="mt-2 text-xs leading-5 text-[var(--text-secondary)]">
-          缺失因子: {review.missingFactors.length ? review.missingFactors.join(' / ') : '无'}
-        </p>
-        <p className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">
-          复核提示: {review.reviewFlags.length ? review.reviewFlags.join(' / ') : '无'}
-        </p>
-        <div className="mt-3 grid gap-2 sm:grid-cols-[8rem,minmax(0,1fr)]">
-          <label className="block">
-            <span className="mb-1 block text-xs text-[var(--text-muted)]">人工状态</span>
-            <select
-              aria-label={`${stock.stockCode} 人工复核状态`}
-              className="mystic-select w-full"
-              onChange={(event) =>
-                onUpdateDragonHeadReview(stock.stockCode, {
-                  manualStatus: event.target.value as DragonHeadManualReviewStatus,
-                })
-              }
-              value={review.manualStatus}
-            >
-              <option value="pending">待复核</option>
-              <option value="confirmed">已确认</option>
-              <option value="rejected">已否决</option>
-            </select>
-          </label>
-          <label className="block">
-            <span className="mb-1 block text-xs text-[var(--text-muted)]">人工备注</span>
-            <input
-              aria-label={`${stock.stockCode} 人工复核备注`}
-              className="mystic-input w-full"
-              onBlur={(event) =>
-                onUpdateDragonHeadReview(stock.stockCode, {
-                  manualNote: event.target.value,
-                })
-              }
-              onChange={(event) =>
-                onUpdateDragonHeadReview(stock.stockCode, {
-                  manualNote: event.target.value,
-                })
-              }
-              placeholder="记录政策、龙虎榜、情绪周期等复核结论"
-              value={review.manualNote ?? ''}
-            />
-          </label>
+        {review.missingFactors.length > 0 ? (
+          <p className="mt-1 text-[11px] leading-4 text-[var(--text-muted)]">
+            缺失因子: {review.missingFactors.join(' / ')}
+          </p>
+        ) : null}
+        <div className="mt-2 grid gap-1.5 sm:grid-cols-[6.2rem,minmax(0,1fr)]">
+          <select
+            aria-label={`${stock.stockCode} 人工复核状态`}
+            className="mystic-select w-full px-2 py-1 text-xs"
+            onChange={(event) =>
+              onUpdateDragonHeadReview(stock.stockCode, {
+                manualStatus: event.target.value as DragonHeadManualReviewStatus,
+              })
+            }
+            value={review.manualStatus}
+          >
+            <option value="pending">待复核</option>
+            <option value="confirmed">已确认</option>
+            <option value="rejected">已否决</option>
+          </select>
+          <input
+            aria-label={`${stock.stockCode} 人工复核备注`}
+            className="mystic-input w-full px-2 py-1 text-xs"
+            onBlur={(event) =>
+              onUpdateDragonHeadReview(stock.stockCode, {
+                manualNote: event.target.value,
+              })
+            }
+            onChange={(event) =>
+              onUpdateDragonHeadReview(stock.stockCode, {
+                manualNote: event.target.value,
+              })
+            }
+            placeholder="复核备注（龙虎榜/情绪/风控）"
+            value={review.manualNote ?? ''}
+          />
         </div>
       </div>
     );
@@ -271,7 +270,7 @@ export function PoolManagerPanel({
       </div>
 
       <div
-        className="mt-6 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,0.85fr),minmax(0,1.15fr)]"
+        className="mt-6 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,16.5rem),minmax(0,1fr)]"
         data-testid="pool-manager-content-grid"
       >
         <section className="workbench-card workbench-subcard min-w-0">
@@ -471,7 +470,7 @@ export function PoolManagerPanel({
                   <table className="workbench-settings-table" data-testid="stock-pool-table">
                     <thead>
                       <tr>
-                        <th>
+                        <th className="w-8">
                           <input
                             aria-label="全选股票"
                             checked={allSelected}
@@ -479,13 +478,11 @@ export function PoolManagerPanel({
                             type="checkbox"
                           />
                         </th>
-                        <th>代码</th>
-                        <th>名称</th>
-                        <th>来源</th>
-                        <th>缠论结构 / 实损防守</th>
-                        <th>加入日</th>
-                        <th>诊断评级</th>
-                        <th>操作</th>
+                        <th className="whitespace-nowrap">标的</th>
+                        <th>来源与复核</th>
+                        <th className="whitespace-nowrap">缠论结构 / 实损防守</th>
+                        <th className="whitespace-nowrap">评级 / 加入日</th>
+                        <th className="whitespace-nowrap">操作</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -499,57 +496,88 @@ export function PoolManagerPanel({
                               type="checkbox"
                             />
                           </td>
-                          <td>{stock.stockCode}</td>
-                          <td>
+                          <td className="whitespace-nowrap">
                             <div className="font-semibold text-[var(--text-primary)]">
                               {stock.stockName}
                             </div>
-                            <div className="mt-1 text-xs text-[var(--text-muted)]">
-                              {stock.market}
+                            <div
+                              className="mt-0.5 text-xs text-[var(--text-muted)]"
+                              style={{ fontFamily: 'var(--number)' }}
+                            >
+                              {stock.stockCode} · {stock.market}
                             </div>
                           </td>
-                          <td>
+                          <td className="min-w-[14rem]">
                             {renderSourceTag(stock)}
                             <div className="mt-1 text-xs text-[var(--text-secondary)]">
                               {formatAddReason(stock)}
                             </div>
                             {renderDragonHeadReview(stock)}
                           </td>
-                          <td>
+                          <td className="whitespace-nowrap">
                             {stock.chanlunGraft ? (
                               <ChanlunGraftBadge graft={stock.chanlunGraft} layout="table" />
                             ) : (
                               <span className="text-xs text-[var(--text-muted)]">待同步</span>
                             )}
                           </td>
-                          <td>{stock.addDate}</td>
-                          <td>{formatDiagnosisLabel(stock)}</td>
+                          <td className="whitespace-nowrap">
+                            <div className="text-xs font-semibold text-[var(--text-primary)]">
+                              {formatDiagnosisLabel(stock)}
+                            </div>
+                            <div
+                              className="mt-0.5 text-[11px] text-[var(--text-muted)]"
+                              style={{ fontFamily: 'var(--number)' }}
+                            >
+                              {stock.addDate}
+                            </div>
+                          </td>
                           <td>
-                            <div className="flex flex-wrap gap-2">
+                            <div className="flex flex-wrap gap-1.5">
                               <Link
-                                className="mystic-button-secondary"
+                                className="rounded-md border px-2 py-1 text-xs font-medium whitespace-nowrap"
                                 href={getChanlunHref(stock.stockCode)}
+                                style={{
+                                  background: 'var(--tint)',
+                                  borderColor: 'var(--jade)',
+                                  color: 'var(--jade)',
+                                }}
                               >
                                 缠论工作台
                               </Link>
                               <Link
-                                className="mystic-button-secondary"
+                                className="rounded-md border px-2 py-1 text-xs font-medium whitespace-nowrap"
                                 href={getDiagnosisHref(stock.stockCode)}
+                                style={{
+                                  background: 'var(--lift)',
+                                  borderColor: 'var(--stroke)',
+                                  color: 'var(--gold)',
+                                }}
                               >
                                 诊断
                               </Link>
                               <button
-                                className="mystic-chip"
+                                className="rounded-md border px-2 py-1 text-xs whitespace-nowrap disabled:opacity-50"
                                 disabled={isDiagnosing}
                                 onClick={() => onRunStockDiagnosis(stock.stockCode)}
+                                style={{
+                                  background: 'var(--lift)',
+                                  borderColor: 'var(--stroke)',
+                                  color: 'var(--text-secondary)',
+                                }}
                                 type="button"
                               >
                                 刷新评级
                               </button>
                               <button
-                                className="mystic-chip"
+                                className="rounded-md border px-2 py-1 text-xs whitespace-nowrap disabled:opacity-50"
                                 disabled={isDiagnosing}
                                 onClick={() => onRemoveStock(stock.stockCode)}
+                                style={{
+                                  background: 'var(--lift)',
+                                  borderColor: 'var(--stroke)',
+                                  color: 'var(--text-muted)',
+                                }}
                                 type="button"
                               >
                                 移出

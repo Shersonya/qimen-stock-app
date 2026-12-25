@@ -1,6 +1,6 @@
 'use client';
 
-import {LayoutDashboard, ListFilter, ChartCandlestick, Layers3, ScanSearch, Settings2, Keyboard, Ellipsis} from 'lucide-react';
+import {LayoutDashboard, ListFilter, ChartCandlestick, Activity, Layers3, ScanSearch, Settings2, Keyboard, Ellipsis} from 'lucide-react';
 import {ResearchBar,Seal} from './ResearchBar';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -29,6 +29,13 @@ const NAV_ITEMS = [
     shortLabel: '策略',
     icon: <ChartCandlestick size={19} strokeWidth={1.7}/>,
     matches: ['/strategy'],
+  },
+  {
+    href: '/chanlun',
+    label: 'A股缠论',
+    shortLabel: '缠论',
+    icon: <Activity size={19} strokeWidth={1.7}/>,
+    matches: ['/chanlun'],
   },
   {
     href: '/stock-pool',
@@ -146,7 +153,9 @@ export function WorkbenchShell({
   const currentNavItem = NAV_ITEMS.find((item) => matchesPath(pathname, item.matches));
   const currentPageLabel = currentNavItem?.label ?? '工作区页面';
   const isStockSelectionRoute =
-    pathname.startsWith('/screen') || pathname.startsWith('/strategy');
+    pathname.startsWith('/screen') ||
+    pathname.startsWith('/strategy') ||
+    pathname.startsWith('/chanlun');
   const isMoreRoute = pathname.startsWith('/settings');
 
   const openShortcutHelp = useCallback((trigger?: HTMLElement | null) => {
@@ -423,6 +432,20 @@ export function WorkbenchShell({
                 <span>
                   <strong>策略选股</strong>
                   <small>龙头博弈与 TDX 扫描</small>
+                </span>
+              </Link>
+              <Link
+                aria-current={pathname.startsWith('/chanlun') ? 'page' : undefined}
+                aria-label="A股缠论"
+                className="workbench-mobile-menu-item"
+                href="/chanlun"
+                onClick={() => setMobileMenu(null)}
+                role="menuitem"
+              >
+                <span aria-hidden="true"><Activity size={19}/></span>
+                <span>
+                  <strong>A股缠论</strong>
+                  <small>老笔中枢图与参数回测</small>
                 </span>
               </Link>
             </div>

@@ -73,6 +73,12 @@ const smokeCases: SmokeCase[] = [
   },
   {
     kind: 'page',
+    name: 'page:/chanlun',
+    path: '/chanlun',
+    expectText: 'A 股缠论可视化与参数调优',
+  },
+  {
+    kind: 'page',
     name: 'page:/stock-pool',
     path: '/stock-pool',
     expectText: '股票池',
@@ -102,6 +108,25 @@ const smokeCases: SmokeCase[] = [
         universeSize: data.universeSize ?? null,
         cacheSource: cache.source ?? null,
         signal: marketSignal.statusLabel ?? null,
+      };
+    },
+  },
+  {
+    kind: 'api',
+    name: 'api:chanlun:kline',
+    path: '/api/chanlun/kline?code=300308',
+    method: 'GET',
+    summarize: (payload) => {
+      const data = asRecord(payload);
+      const bars = asArray(data.bars);
+      if (bars.length < 60) {
+        throw new Error('chanlun kline returned insufficient bars');
+      }
+      return {
+        code: data.code ?? null,
+        name: data.name ?? null,
+        bars: bars.length,
+        asOf: data.asOf ?? null,
       };
     },
   },

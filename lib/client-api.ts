@@ -1,3 +1,5 @@
+import type { ChanlunKlineResponse } from '@/app/api/chanlun/kline/route';
+import { buildDemoChanlunKline } from '@/lib/chanlun/demo-kline';
 import {
   getDemoDragonHeadV2Snapshot,
   getDemoBacktestResponse,
@@ -168,6 +170,35 @@ export async function requestDragonHeadV2Snapshot(options?: {
   let payload: DragonHeadV2Snapshot | { error: ApiError } | null = null;
   try {
     payload = (await response.json()) as DragonHeadV2Snapshot | { error: ApiError };
+  } catch {
+    payload = null;
+  }
+
+  if (!payload || !response.ok || isApiErrorResponse(payload)) {
+    throw payload && isApiErrorResponse(payload) ? payload.error : createFallbackError();
+  }
+
+  return payload;
+}
+
+export async function requestChanlunKline(
+  code: string,
+  options?: { refresh?: boolean },
+): Promise<ChanlunKlineResponse> {
+  if (isDemoMode()) {
+    return buildDemoChanlunKline(code);
+  }
+
+  const params = new URLSearchParams({ code });
+  if (options?.refresh) params.set('refresh', '1');
+  const response = await fetch(`/api/chanlun/kline?${params.toString()}`, {
+    method: 'GET',
+    cache: 'no-store',
+  });
+
+  let payload: ChanlunKlineResponse | { error: ApiError } | null = null;
+  try {
+    payload = (await response.json()) as ChanlunKlineResponse | { error: ApiError };
   } catch {
     payload = null;
   }
