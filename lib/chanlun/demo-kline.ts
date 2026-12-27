@@ -1,5 +1,5 @@
 import type { ChanlunKlineResponse } from '@/app/api/chanlun/kline/route';
-import { getAShareLimitPct } from '@/lib/chanlun/engine';
+import { getAShareBoardTag, getAShareLimitPct } from '@/lib/chanlun/engine';
 import { getSupportedMarketFromStockCode } from '@/lib/markets';
 
 const DEMO_NAMES: Record<string, string> = {
@@ -21,16 +21,19 @@ export function buildDemoChanlunKline(rawCode = '300308'): ChanlunKlineResponse 
   const code = /^\d{6}$/.test(rawCode) ? rawCode : '300308';
   const market = getSupportedMarketFromStockCode(code) ?? 'CYB';
   const limitPct = getAShareLimitPct(code);
+  const boardTag = getAShareBoardTag(code);
   const seed = Number(code.slice(-3)) || 308;
   const count = 340;
 
   const bars: ChanlunKlineResponse['bars'] = [];
   const csi300: ChanlunKlineResponse['benchmarks']['csi300'] = [];
   const chinext: ChanlunKlineResponse['benchmarks']['chinext'] = [];
+  const csi1000: ChanlunKlineResponse['benchmarks']['csi300'] = [];
 
   let px = 45 + (seed % 65);
   let idx300 = 3600;
   let idxCy = 2050;
+  let idx1000 = 5800;
 
   for (let i = 0; i < count; i += 1) {
     const tradeDate = makeDate(i);
@@ -44,23 +47,71 @@ export function buildDemoChanlunKline(rawCode = '300308'): ChanlunKlineResponse 
     else drift = 0.015;
 
     const wave = Math.sin(i * 0.46 + (seed % 7)) * 0.015;
-    const rawRet = Math.max(-(limitPct / 100) * 0.88, Math.min((limitPct / 100) * 0.88, drift + wave));
-    const open = Math.max(5, Math.round(px * (1 + rawRet * 0.25) * 100) / 100);
-    const close = Math.max(5, Math.round(px * (1 + rawRet) * 100) / 100);
-    const high = Math.round(Math.max(open, close) * 1.018 * 100) / 100;
-    const low = Math.max(4, Math.round(Math.min(open, close) * 0.982 * 100) / 100);
-    const volume = Math.round(
-      1_200_000 * (close > open ? 1.45 : 0.72) * (1 + 0.35 * Math.abs(Math.sin(i * 0.29))),
-    );
+    const preCloseEx = Math.round(px * 100) / 100;
+    const isGeneSurgeDay = i > 20 && (phase === 24 || phase === 56);
 
-    bars.push({ tradeDate, open, high, low, close, volume });
+    let open: number;
+    let close: number;
+    let high: number;
+    let low: number;
+    if (isGeneSurgeDay) {
+      const surgePct = (limitPct / 100) * 0.85;
+      open = Math.max(5, Math.round(preCloseEx * 1.015 * 100) / 100);
+      close = Math.max(5, Math.round(preCloseEx * (1 + surgePct) * 100) / 100);
+      high = Math.round(Math.min(preCloseEx * (1 + limitPct / 100), close * 1.012) * 100) / 100;
+      low = Math.max(4, Math.round(Math.min(open, preCloseEx) * 0.992 * 100) / 100);
+    } else {
+      const rawRet = Math.max(
+        -(limitPct / 100) * 0.88,
+        Math.min((limitPct / 100) * 0.88, drift + wave),
+      );
+      open = Math.max(5, Math.round(preCloseEx * (1 + rawRet * 0.25) * 100) / 100);
+      close = Math.max(5, Math.round(preCloseEx * (1 + rawRet) * 100) / 100);
+      high = Math.round(Math.max(open, close) * 1.018 * 100) / 100;
+      low = Math.max(4, Math.round(Math.min(open, close) * 0.982 * 100) / 100);
+    }
+
+    const volume = Math.round(
+      1_200_000 *
+        (isGeneSurgeDay ? 1.85 : close > open ? 1.45 : 0.72) *
+        (1 + 0.35 * Math.abs(Math.sin(i * 0.29))),
+    );
+    const amount = Math.round(Math.max(2.6e8, volume * 100 * close));
+    const turnoverRate = Math.round((2.4 + (isGeneSurgeDay ? 3.2 : Math.abs(Math.sin(i * 0.37)) * 2.8)) * 100) / 100;
+
+    bars.push({
+      tradeDate,
+      open,
+      high,
+      low,
+      close,
+      volume,
+      turnoverRate,
+      amount,
+      rawOpen: open,
+      rawHigh: high,
+      rawLow: low,
+      rawClose: close,
+      preCloseEx,
+    });
     px = close;
 
     const inBear = i >= 120 && i <= 175;
-    idx300 = Math.round(idx300 * (1 + (inBear ? -0.007 : 0.0038 + Math.sin(i * 0.2) * 0.003)) * 100) / 100;
-    idxCy = Math.round(idxCy * (1 + (inBear ? -0.009 : 0.0045 + Math.cos(i * 0.22) * 0.004)) * 100) / 100;
+    idx300 =
+      Math.round(
+        idx300 * (1 + (inBear ? -0.007 : 0.0038 + Math.sin(i * 0.2) * 0.003)) * 100,
+      ) / 100;
+    idxCy =
+      Math.round(
+        idxCy * (1 + (inBear ? -0.009 : 0.0045 + Math.cos(i * 0.22) * 0.004)) * 100,
+      ) / 100;
+    idx1000 =
+      Math.round(
+        idx1000 * (1 + (inBear ? -0.0085 : 0.0042 + Math.sin(i * 0.24) * 0.0035)) * 100,
+      ) / 100;
     csi300.push({ tradeDate, close: idx300 });
     chinext.push({ tradeDate, close: idxCy });
+    csi1000.push({ tradeDate, close: idx1000 });
   }
 
   return {
@@ -68,9 +119,11 @@ export function buildDemoChanlunKline(rawCode = '300308'): ChanlunKlineResponse 
     name: DEMO_NAMES[code] ?? `演示标的 ${code}`,
     market,
     limitPct,
+    boardTag,
     asOf: bars.at(-1)!.tradeDate,
     source: 'demo_fixture',
     bars,
-    benchmarks: { csi300, chinext },
+    benchmarks: { csi300, chinext, csi1000 },
+    liveBreadth: null,
   };
 }
