@@ -20,13 +20,16 @@ import {
   runAShareChanlunBacktest,
   type AShareChanlunBacktestConfig,
   type AShareChanlunBacktestTrade,
-  type AShareChanlunBuyTypeFlags,
   type AShareChanlunLookbackYears,
   type AShareChanlunMaxStopLossPct,
   type AShareChanlunPresetId,
+  type AShareV2RegimeTier,
 } from '@/lib/chanlun/backtest';
 import { buildDemoChanlunKline } from '@/lib/chanlun/demo-kline';
-import { analyzeAShareChanlunSeries } from '@/lib/chanlun/engine';
+import {
+  analyzeAShareChanlunSeries,
+  computeBoardAdaptiveStopPx,
+} from '@/lib/chanlun/engine';
 import { requestChanlunKline } from '@/lib/client-api';
 import type { ApiError } from '@/lib/contracts/qimen';
 import type { PoolStock } from '@/lib/contracts/strategy';
@@ -44,18 +47,78 @@ const QUICK_ASHARE_SAMPLES = [
   { code: '601012', name: '隆基绿能' },
 ] as const;
 
+type FineBuyTypeKey =
+  | 'b1'
+  | 'b2'
+  | 'b2s'
+  | 'b3b'
+  | 'b3a'
+  | 'firstYin'
+  | 'donchian20d'
+  | 'zgBreakout';
+
 const BUY_TYPE_OPTIONS: Array<{
-  key: keyof AShareChanlunBuyTypeFlags;
+  key: FineBuyTypeKey;
   label: string;
   hint: string;
 }> = [
-  { key: 'b1', label: '一买 / 1p', hint: '底背驰 / 盘背' },
+  { key: 'b1', label: '一买 / 1p', hint: '冰点底背驰' },
   { key: 'b2', label: '二买', hint: '回踩不破前低' },
-  { key: 'b2s', label: '类二买', hint: '中枢延伸回踩' },
-  { key: 'b3', label: '三买 (3a/3b)', hint: '离中枢不回ZG' },
+  { key: 'b2s', label: '类二买 (2s)', hint: 'V2默认剪枝' },
+  { key: 'b3b', label: '三买 (3b)', hint: '离中枢回踩' },
+  { key: 'b3a', label: '三买 (3a)', hint: 'V2默认剪枝' },
   { key: 'firstYin', label: '缩量首阴', hint: '强股首阴回踩' },
-  { key: 'breakout', label: 'ZG / 20D突破', hint: '放量突破平台' },
+  { key: 'donchian20d', label: '20D 突破', hint: '放量趋势突破' },
+  { key: 'zgBreakout', label: 'ZG / 颈线', hint: 'V2默认剪枝' },
 ];
+
+function isFineBuyTypeChecked(
+  cfg: AShareChanlunBacktestConfig['buyTypes'],
+  key: FineBuyTypeKey,
+): boolean {
+  switch (key) {
+    case 'b3a':
+      return cfg.b3a ?? cfg.b3;
+    case 'b3b':
+      return cfg.b3b ?? cfg.b3;
+    case 'zgBreakout':
+      return cfg.zgBreakout ?? cfg.breakout;
+    case 'donchian20d':
+      return cfg.donchian20d ?? cfg.breakout;
+    default:
+      return cfg[key];
+  }
+}
+
+function v2TierStyle(tier: AShareV2RegimeTier): {
+  bg: string;
+  border: string;
+  color: string;
+} {
+  switch (tier) {
+    case 'ATTACK':
+      return { bg: 'var(--tint)', border: 'var(--jade)', color: 'var(--jade)' };
+    case 'SELECTIVE':
+      return {
+        bg: 'color-mix(in srgb, var(--gold) 15%, transparent)',
+        border: 'var(--gold)',
+        color: 'var(--gold)',
+      };
+    case 'ICE_RECOVERY':
+      return {
+        bg: 'color-mix(in srgb, var(--jade) 12%, transparent)',
+        border: 'color-mix(in srgb, var(--jade) 55%, var(--stroke))',
+        color: 'var(--jade)',
+      };
+    case 'FREEZE':
+    default:
+      return {
+        bg: 'color-mix(in srgb, var(--up) 12%, transparent)',
+        border: 'color-mix(in srgb, var(--up) 45%, var(--stroke))',
+        color: 'var(--up)',
+      };
+  }
+}
 
 const VIEW_RANGE_OPTIONS: Array<{ value: number | 'all'; label: string }> = [
   { value: 60, label: '近60日' },
@@ -294,7 +357,9 @@ export function AShareChanlunWorkbench({
   // 1. Precompute full strictly-causal Chanlun structure ONCE per loaded ticker
   const seriesAnalysis = useMemo(() => {
     if (!klineData || klineData.bars.length === 0) return null;
-    return analyzeAShareChanlunSeries(klineData.bars, klineData.code);
+    return analyzeAShareChanlunSeries(klineData.bars, klineData.code, {
+      stockName: klineData.name,
+    });
   }, [klineData]);
 
   // 2. Precompute strictly-causal historical market-breadth series ONCE per loaded ticker
@@ -303,6 +368,8 @@ export function AShareChanlunWorkbench({
     return computeCausalBreadthSeries({
       csi300Bars: klineData.benchmarks.csi300,
       chinextBars: klineData.benchmarks.chinext,
+      csi1000Bars: klineData.benchmarks.csi1000,
+      liveBreadthSnapshot: klineData.liveBreadth ?? null,
     });
   }, [klineData]);
 
@@ -312,6 +379,7 @@ export function AShareChanlunWorkbench({
     return runAShareChanlunBacktest(klineData.bars, klineData.code, config, {
       breadthSeries,
       precomputedSeries: seriesAnalysis,
+      stockName: klineData.name,
     });
   }, [breadthSeries, config, klineData, seriesAnalysis]);
 
@@ -352,14 +420,32 @@ export function AShareChanlunWorkbench({
     setSelectedTradeId(null);
   }
 
-  function toggleBuyType(key: keyof AShareChanlunBuyTypeFlags) {
-    updateConfig((prev) => ({
-      ...prev,
-      buyTypes: {
-        ...prev.buyTypes,
-        [key]: !prev.buyTypes[key],
-      },
-    }));
+  function toggleBuyType(key: FineBuyTypeKey) {
+    updateConfig((prev) => {
+      const next = { ...prev.buyTypes };
+      const curVal = isFineBuyTypeChecked(prev.buyTypes, key);
+      if (key === 'b3a' || key === 'b3b') {
+        const nextB3a = key === 'b3a' ? !curVal : (prev.buyTypes.b3a ?? prev.buyTypes.b3);
+        const nextB3b = key === 'b3b' ? !curVal : (prev.buyTypes.b3b ?? prev.buyTypes.b3);
+        next.b3a = nextB3a;
+        next.b3b = nextB3b;
+        next.b3 = nextB3a || nextB3b;
+      } else if (key === 'zgBreakout' || key === 'donchian20d') {
+        const nextZg =
+          key === 'zgBreakout' ? !curVal : (prev.buyTypes.zgBreakout ?? prev.buyTypes.breakout);
+        const nextDon =
+          key === 'donchian20d' ? !curVal : (prev.buyTypes.donchian20d ?? prev.buyTypes.breakout);
+        next.zgBreakout = nextZg;
+        next.donchian20d = nextDon;
+        next.breakout = nextZg || nextDon;
+      } else {
+        next[key] = !curVal;
+      }
+      return {
+        ...prev,
+        buyTypes: next,
+      };
+    });
   }
 
   function toggleLayer(key: keyof ChanlunLayerVisibility) {
@@ -400,7 +486,20 @@ export function AShareChanlunWorkbench({
   }
 
   const latestBar = seriesAnalysis?.bars.at(-1) ?? null;
+  const latestState = seriesAnalysis?.dailyStates.at(-1) ?? null;
   const latestGraft = seriesAnalysis?.latestGraft ?? null;
+  const liveAdaptiveStop = useMemo(() => {
+    if (!latestBar || !latestState || !seriesAnalysis) return null;
+    const isB1Latest =
+      latestGraft?.latestBuyType === '1' || latestGraft?.latestBuyType === '1p';
+    return computeBoardAdaptiveStopPx({
+      close: latestBar.close,
+      atr14: latestState.atr14,
+      limitPct: seriesAnalysis.limitPct,
+      pivotStopPx: latestGraft?.pivotStopPx ?? null,
+      isB1: isB1Latest,
+    });
+  }, [latestBar, latestGraft, latestState, seriesAnalysis]);
   const inPool = poolStocks.some((s) => s.stockCode === activeCode);
 
   return (
@@ -411,7 +510,7 @@ export function AShareChanlunWorkbench({
           <p className="mystic-section-label">A股缠论工作台</p>
           <h2>A 股缠论可视化与参数调优</h2>
           <p>
-            展示严格老笔、笔中枢 ZG/ZD、MA20/50、涨停板标记与因果买卖点；内嵌 A 股真实微观约束（±10%/±20% 涨停阻断、跌停延后、T+1、双边税费与 G3 宽度总闸），随时切换预设或独立调参并毫秒级零前视重算。
+            展示严格老笔、笔中枢 ZG/ZD、MA20/50、涨停板标记与因果买卖点；内置 V2 A股原生双核规则（分板 10cm/20cm 双指数宽度四档门控、涨停基因+半位支撑、高位炸板排雷、分板止损与 10 日 MA5 波段止盈）及完整历史分期印花税，随时与 G3/G1/B0 并排切换并毫秒级零前视重算。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -563,9 +662,10 @@ export function AShareChanlunWorkbench({
                   </h3>
                   <span
                     className="rounded border px-2 py-0.5 text-[11px] font-medium"
+                    data-testid="chanlun-board-badge"
                     style={{ background: 'var(--lift)', borderColor: 'var(--stroke)', color: 'var(--gold)' }}
                   >
-                    {klineData.market} · ±{klineData.limitPct}% 涨跌停
+                    {seriesAnalysis.boardTag} · {klineData.market} · ±{klineData.limitPct}% 涨跌停
                   </span>
                   {latestBar ? (
                     <span
@@ -580,6 +680,135 @@ export function AShareChanlunWorkbench({
                 {latestGraft ? (
                   <div className="mt-2">
                     <ChanlunGraftBadge graft={latestGraft} layout="card" />
+                  </div>
+                ) : null}
+
+                {/* Live A-Share V2 Diagnostics Badge Strip */}
+                {latestState ? (
+                  <div
+                    className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]"
+                    data-testid="chanlun-v2-diagnostics"
+                  >
+                    {(() => {
+                      const tierTone = v2TierStyle(backtestResult.latestV2Regime.tier);
+                      const pctAb = backtestResult.latestV2Regime.pctAboveMa20;
+                      return (
+                        <span
+                          className="rounded border px-2 py-0.5 font-semibold"
+                          data-testid="chanlun-v2-regime-badge"
+                          style={{
+                            background: tierTone.bg,
+                            borderColor: tierTone.border,
+                            color: tierTone.color,
+                          }}
+                        >
+                          V2 {backtestResult.latestV2Regime.tier} · {backtestResult.latestV2Regime.tierCn} (
+                          {Math.round(backtestResult.latestV2Regime.weightMultiplier * 100)}%)
+                          {pctAb !== null ? ` · 宽度${Math.round(pctAb * 100)}%` : ''}
+                        </span>
+                      );
+                    })()}
+
+                    <span
+                      className="rounded border px-2 py-0.5 font-medium"
+                      data-testid="chanlun-v2-gene-badge"
+                      style={
+                        latestState.strongGeneCount20 >= 1
+                          ? { background: 'var(--tint)', borderColor: 'var(--jade)', color: 'var(--jade)' }
+                          : { background: 'var(--lift)', borderColor: 'var(--stroke)', color: 'var(--text-muted)' }
+                      }
+                    >
+                      涨停基因(20D)：
+                      {latestState.strongGeneCount20 >= 1
+                        ? `${latestState.strongGeneCount20}次${latestState.luCount20 >= 1 ? `(涨停${latestState.luCount20})` : ''}`
+                        : '无'}
+                    </span>
+
+                    <span
+                      className="rounded border px-2 py-0.5 font-medium"
+                      data-testid="chanlun-v2-mid-badge"
+                      style={
+                        latestState.lastGeneMid === null
+                          ? { background: 'var(--lift)', borderColor: 'var(--stroke)', color: 'var(--text-muted)' }
+                          : latestState.holdsGeneMid
+                            ? { background: 'var(--tint)', borderColor: 'var(--jade)', color: 'var(--jade)' }
+                            : {
+                                background: 'color-mix(in srgb, var(--up) 12%, transparent)',
+                                borderColor: 'color-mix(in srgb, var(--up) 40%, var(--stroke))',
+                                color: 'var(--up)',
+                              }
+                      }
+                    >
+                      {latestState.lastGeneMid === null
+                        ? '半位守住：无锚点'
+                        : latestState.holdsGeneMid
+                          ? `半位守住 ≥${formatPrice(latestState.lastGeneMid)}`
+                          : `跌破半位 <${formatPrice(latestState.lastGeneMid)}`}
+                    </span>
+
+                    <span
+                      className="rounded border px-2 py-0.5 font-medium"
+                      data-testid="chanlun-v2-climax-badge"
+                      style={
+                        latestState.climaxTrap
+                          ? {
+                              background: 'color-mix(in srgb, var(--up) 14%, transparent)',
+                              borderColor: 'var(--up)',
+                              color: 'var(--up)',
+                            }
+                          : latestState.hiZone
+                            ? {
+                                background: 'color-mix(in srgb, var(--gold) 14%, transparent)',
+                                borderColor: 'var(--gold)',
+                                color: 'var(--gold)',
+                              }
+                            : { background: 'var(--lift)', borderColor: 'var(--stroke)', color: 'var(--jade)' }
+                      }
+                    >
+                      高位排雷：
+                      {latestState.climaxTrap
+                        ? `${latestState.climaxTrapReason ?? '派发预警'}(1/1p豁免)`
+                        : latestState.hiZone
+                          ? '高位关注(无派发)'
+                          : '安全'}
+                    </span>
+
+                    {liveAdaptiveStop ? (
+                      <span
+                        className="rounded border px-2 py-0.5 font-medium"
+                        data-testid="chanlun-v2-stop-badge"
+                        style={{
+                          fontFamily: 'var(--number)',
+                          background: 'var(--lift)',
+                          borderColor: 'var(--stroke)',
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        T+1 止损位 {formatPrice(liveAdaptiveStop.stopPx)} (−
+                        {liveAdaptiveStop.stopWidthPct.toFixed(1)}% / 上限
+                        {liveAdaptiveStop.maxStopLossPct}%)
+                      </span>
+                    ) : null}
+
+                    {latestState.avgAmt20 !== null || latestState.turnoverRate !== null ? (
+                      <span
+                        className="rounded border px-2 py-0.5"
+                        style={{
+                          fontFamily: 'var(--number)',
+                          background: 'var(--lift)',
+                          borderColor: 'var(--stroke)',
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        {latestState.avgAmt20 !== null
+                          ? `20D均额 ${(latestState.avgAmt20 / 1e8).toFixed(2)}亿`
+                          : ''}
+                        {latestState.avgAmt20 !== null && latestState.turnoverRate !== null ? ' · ' : ''}
+                        {latestState.turnoverRate !== null
+                          ? `换手 ${latestState.turnoverRate.toFixed(2)}%`
+                          : ''}
+                      </span>
+                    ) : null}
                   </div>
                 ) : null}
 
@@ -687,6 +916,9 @@ export function AShareChanlunWorkbench({
               activeStopPx={
                 selectedTrade?.stopPx ??
                 backtestResult.kpis.currentPosition?.stopPx ??
+                (config.stopLossMode === 'board_adaptive'
+                  ? liveAdaptiveStop?.stopPx
+                  : latestGraft?.pivotStopPx) ??
                 latestGraft?.pivotStopPx
               }
               analysis={seriesAnalysis}
@@ -749,9 +981,9 @@ export function AShareChanlunWorkbench({
                 </span>
               </div>
 
-              {/* 3 One-Click Presets */}
-              <div className="mt-3 grid gap-2 sm:grid-cols-3">
-                {(['b0_legacy', 'g1_graft', 'g3_breadth'] as const).map((presetId) => {
+              {/* 4 One-Click Presets (V2 Default + G3 / G1 / B0 Side-by-Side) */}
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {(['v2_ashare', 'g3_breadth', 'g1_graft', 'b0_legacy'] as const).map((presetId) => {
                   const meta = CHANLUN_BACKTEST_PRESETS[presetId];
                   const isActive = config.preset === presetId;
                   return (
@@ -768,7 +1000,20 @@ export function AShareChanlunWorkbench({
                       }
                       type="button"
                     >
-                      <div className="text-xs font-semibold">{meta.name}</div>
+                      <div className="flex items-center justify-between gap-1.5 text-xs font-semibold">
+                        <span>{meta.name}</span>
+                        {presetId === 'v2_ashare' ? (
+                          <span
+                            className="rounded px-1.5 py-0.5 text-[10px] font-medium"
+                            style={{
+                              background: 'color-mix(in srgb, var(--gold) 18%, transparent)',
+                              color: 'var(--gold)',
+                            }}
+                          >
+                            默认推荐
+                          </span>
+                        ) : null}
+                      </div>
                       <p className="mt-1 text-[11px] leading-4 opacity-80">
                         {meta.description}
                       </p>
@@ -780,34 +1025,37 @@ export function AShareChanlunWorkbench({
               {/* Buy Type Checkboxes */}
               <div className="mt-4">
                 <p className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
-                  买点信号勾选（任意增删即时重算）
+                  买点信号勾选（V2 默认保留 1/1p/2/3b/首阴/20D，其余可在自定义模式启用）
                 </p>
-                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
-                  {BUY_TYPE_OPTIONS.map((opt) => (
-                    <label
-                      className="flex cursor-pointer items-start gap-2 rounded-lg border px-2.5 py-2 text-xs"
-                      key={opt.key}
-                      style={{
-                        background: config.buyTypes[opt.key] ? 'var(--tint)' : 'var(--lift)',
-                        borderColor: config.buyTypes[opt.key] ? 'var(--jade)' : 'var(--stroke)',
-                        color: 'var(--text-primary)',
-                      }}
-                    >
-                      <input
-                        checked={config.buyTypes[opt.key]}
-                        className="mt-0.5"
-                        data-testid={`chanlun-buytype-${opt.key}`}
-                        onChange={() => toggleBuyType(opt.key)}
-                        type="checkbox"
-                      />
-                      <span>
-                        <span className="block font-medium">{opt.label}</span>
-                        <span className="block text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                          {opt.hint}
+                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {BUY_TYPE_OPTIONS.map((opt) => {
+                    const checked = isFineBuyTypeChecked(config.buyTypes, opt.key);
+                    return (
+                      <label
+                        className="flex cursor-pointer items-start gap-2 rounded-lg border px-2 py-1.5 text-xs"
+                        key={opt.key}
+                        style={{
+                          background: checked ? 'var(--tint)' : 'var(--lift)',
+                          borderColor: checked ? 'var(--jade)' : 'var(--stroke)',
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        <input
+                          checked={checked}
+                          className="mt-0.5 shrink-0"
+                          data-testid={`chanlun-buytype-${opt.key}`}
+                          onChange={() => toggleBuyType(opt.key)}
+                          type="checkbox"
+                        />
+                        <span className="min-w-0">
+                          <span className="block truncate font-medium">{opt.label}</span>
+                          <span className="block truncate text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                            {opt.hint}
+                          </span>
                         </span>
-                      </span>
-                    </label>
-                  ))}
+                      </label>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -817,16 +1065,17 @@ export function AShareChanlunWorkbench({
                   <span className="block text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
                     止损基准模式
                   </span>
-                  <div className="mt-1.5 flex gap-1.5">
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
                     {(
                       [
+                        ['board_adaptive', '分板自适应'],
                         ['pivot_bottom', '笔底实损'],
                         ['structural', '结构止损'],
                       ] as const
                     ).map(([mode, label]) => (
                       <button
                         aria-pressed={config.stopLossMode === mode}
-                        className="flex-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium"
+                        className="flex-1 rounded-lg border px-2 py-1.5 text-xs font-medium whitespace-nowrap"
                         data-testid={`chanlun-stopmode-${mode}`}
                         key={mode}
                         onClick={() => updateConfig((p) => ({ ...p, stopLossMode: mode }))}
@@ -847,9 +1096,10 @@ export function AShareChanlunWorkbench({
                   <span className="block text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
                     最大止损宽度上限
                   </span>
-                  <div className="mt-1.5 flex gap-1.5">
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
                     {(
                       [
+                        ['board_adaptive', '分板14/20%'],
                         [15, '15%'],
                         [20, '20%'],
                         [null, '不限'],
@@ -857,7 +1107,7 @@ export function AShareChanlunWorkbench({
                     ).map(([val, label]) => (
                       <button
                         aria-pressed={config.maxStopLossPct === val}
-                        className="flex-1 rounded-lg border px-2 py-1.5 text-xs font-medium"
+                        className="flex-1 rounded-lg border px-2 py-1.5 text-xs font-medium whitespace-nowrap"
                         data-testid={`chanlun-maxstop-${val ?? 'none'}`}
                         key={String(val)}
                         onClick={() => updateConfig((p) => ({ ...p, maxStopLossPct: val }))}
@@ -875,22 +1125,23 @@ export function AShareChanlunWorkbench({
                 </div>
               </div>
 
-              {/* Exit Mode + Toggles + Lookback */}
+              {/* Exit Mode + Lookback */}
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 <div>
                   <span className="block text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
                     离场防守机制
                   </span>
-                  <div className="mt-1.5 flex gap-1.5">
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
                     {(
                       [
+                        ['ashare_swing_v2', 'V2波段'],
                         ['trend_defense', '趋势防守'],
                         ['chanlun_sell', '缠论卖点'],
                       ] as const
                     ).map(([mode, label]) => (
                       <button
                         aria-pressed={config.exitMode === mode}
-                        className="flex-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium"
+                        className="flex-1 rounded-lg border px-2 py-1.5 text-xs font-medium whitespace-nowrap"
                         data-testid={`chanlun-exitmode-${mode}`}
                         key={mode}
                         onClick={() => updateConfig((p) => ({ ...p, exitMode: mode }))}
@@ -915,7 +1166,7 @@ export function AShareChanlunWorkbench({
                     {([1, 2, 3] as AShareChanlunLookbackYears[]).map((yr) => (
                       <button
                         aria-pressed={config.lookbackYears === yr}
-                        className="flex-1 rounded-lg border px-2 py-1.5 text-xs font-medium"
+                        className="flex-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium"
                         data-testid={`chanlun-lookback-${yr}y`}
                         key={yr}
                         onClick={() =>
@@ -935,11 +1186,11 @@ export function AShareChanlunWorkbench({
                 </div>
               </div>
 
-              {/* Limit-Up Lock & Breadth Gate Switches */}
-              <div className="mt-3 flex flex-wrap gap-2">
+              {/* Limit-Up Lock, Market Gate & V2 Guard Switches */}
+              <div className="mt-3 flex flex-wrap gap-1.5">
                 <button
                   aria-pressed={config.limitUpLock}
-                  className="rounded-full border px-3 py-1.5 text-xs font-medium transition-colors"
+                  className="rounded-full border px-2.5 py-1 text-xs font-medium transition-colors"
                   data-testid="chanlun-toggle-limituplock"
                   onClick={() => updateConfig((p) => ({ ...p, limitUpLock: !p.limitUpLock }))}
                   style={
@@ -953,13 +1204,21 @@ export function AShareChanlunWorkbench({
                 </button>
                 <button
                   aria-pressed={config.enableBreadthGate}
-                  className="rounded-full border px-3 py-1.5 text-xs font-medium transition-colors"
+                  className="rounded-full border px-2.5 py-1 text-xs font-medium transition-colors"
                   data-testid="chanlun-toggle-breadthgate"
                   onClick={() =>
-                    updateConfig((p) => ({
-                      ...p,
-                      enableBreadthGate: !p.enableBreadthGate,
-                    }))
+                    updateConfig((p) => {
+                      const nextOn = !p.enableBreadthGate;
+                      return {
+                        ...p,
+                        enableBreadthGate: nextOn,
+                        regimeGateMode: nextOn
+                          ? p.regimeGateMode && p.regimeGateMode !== 'none'
+                            ? p.regimeGateMode
+                            : 'v2_dual_breadth'
+                          : 'none',
+                      };
+                    })
                   }
                   style={
                     config.enableBreadthGate
@@ -968,7 +1227,58 @@ export function AShareChanlunWorkbench({
                   }
                   type="button"
                 >
-                  G3 市场宽度总闸：{config.enableBreadthGate ? '开启' : '关闭'}
+                  {config.regimeGateMode === 'v2_dual_breadth'
+                    ? 'V2 双指数宽度门控'
+                    : 'G3 市场宽度总闸'}
+                  ：{config.enableBreadthGate ? '开启' : '关闭'}
+                </button>
+                <button
+                  aria-pressed={Boolean(config.enableClimaxGuard)}
+                  className="rounded-full border px-2.5 py-1 text-xs font-medium transition-colors"
+                  data-testid="chanlun-toggle-climaxguard"
+                  onClick={() =>
+                    updateConfig((p) => ({ ...p, enableClimaxGuard: !p.enableClimaxGuard }))
+                  }
+                  style={
+                    config.enableClimaxGuard
+                      ? { background: 'var(--tint)', borderColor: 'var(--jade)', color: 'var(--jade)' }
+                      : { background: 'var(--lift)', borderColor: 'var(--stroke)', color: 'var(--text-muted)' }
+                  }
+                  type="button"
+                >
+                  高位排雷：{config.enableClimaxGuard ? '开启' : '关闭'}
+                </button>
+                <button
+                  aria-pressed={Boolean(config.enableGeneFilter)}
+                  className="rounded-full border px-2.5 py-1 text-xs font-medium transition-colors"
+                  data-testid="chanlun-toggle-genefilter"
+                  onClick={() =>
+                    updateConfig((p) => ({ ...p, enableGeneFilter: !p.enableGeneFilter }))
+                  }
+                  style={
+                    config.enableGeneFilter
+                      ? { background: 'var(--tint)', borderColor: 'var(--jade)', color: 'var(--jade)' }
+                      : { background: 'var(--lift)', borderColor: 'var(--stroke)', color: 'var(--text-muted)' }
+                  }
+                  type="button"
+                >
+                  涨停基因+半位：{config.enableGeneFilter ? '开启' : '关闭'}
+                </button>
+                <button
+                  aria-pressed={Boolean(config.enableHygieneFilter)}
+                  className="rounded-full border px-2.5 py-1 text-xs font-medium transition-colors"
+                  data-testid="chanlun-toggle-hygienefilter"
+                  onClick={() =>
+                    updateConfig((p) => ({ ...p, enableHygieneFilter: !p.enableHygieneFilter }))
+                  }
+                  style={
+                    config.enableHygieneFilter
+                      ? { background: 'var(--tint)', borderColor: 'var(--jade)', color: 'var(--jade)' }
+                      : { background: 'var(--lift)', borderColor: 'var(--stroke)', color: 'var(--text-muted)' }
+                  }
+                  type="button"
+                >
+                  流动性/换手过滤：{config.enableHygieneFilter ? '开启' : '关闭'}
                 </button>
               </div>
             </section>
@@ -1077,7 +1387,7 @@ export function AShareChanlunWorkbench({
 
               {/* A-Share Microstructure Constraint Telemetry Strip */}
               <div
-                className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border px-3 py-2 text-[11px]"
+                className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border px-3 py-2 text-[11px]"
                 data-testid="chanlun-microstructure-stats"
                 style={{
                   background: 'var(--nav)',
@@ -1091,15 +1401,27 @@ export function AShareChanlunWorkbench({
                 </span>
                 <span>
                   跌停延后 <strong style={{ color: 'var(--down)' }}>{backtestResult.kpis.limitDownDeferredCount}</strong> 次
+                  {backtestResult.kpis.limitDownExtraGapLossPct !== 0
+                    ? ` (${formatPct(backtestResult.kpis.limitDownExtraGapLossPct)})`
+                    : ''}
                 </span>
                 <span>
                   涨停锁仓 <strong style={{ color: 'var(--gold)' }}>{backtestResult.kpis.limitUpLockHoldDays}</strong> 天
                 </span>
                 <span>
-                  宽度降档/拦截 <strong style={{ color: 'var(--jade)' }}>{backtestResult.kpis.breadthThrottledCount}</strong> 次
+                  宽度门控 <strong style={{ color: 'var(--jade)' }}>{backtestResult.kpis.breadthThrottledCount}</strong> 次
                 </span>
                 <span>
-                  止损超宽跳过 <strong>{backtestResult.kpis.stopTooWideCount}</strong> 次
+                  高位排雷 <strong style={{ color: 'var(--up)' }}>{backtestResult.kpis.climaxTrapBlockedCount}</strong> 次
+                </span>
+                <span>
+                  基因过滤 <strong>{backtestResult.kpis.geneFilteredCount}</strong> 次
+                </span>
+                <span>
+                  卫生过滤 <strong>{backtestResult.kpis.hygieneFilteredCount}</strong> 次
+                </span>
+                <span>
+                  止损超宽 <strong>{backtestResult.kpis.stopTooWideCount}</strong> 次
                 </span>
               </div>
 
@@ -1119,7 +1441,14 @@ export function AShareChanlunWorkbench({
                   交易流水台账（点击任意一笔可在 K 线图高亮聚焦）
                 </h3>
                 <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-                  严格 T 日收盘确认信号、T+1 开盘撮合，计入双边佣金 0.03% + 卖出印花税 0.05% + 0.05% 滑点。
+                  严格 T 日收盘确认信号、T+1 开盘撮合，计入双边佣金+过户费 + 历史分期印花税（2023-08-28 前 0.10% / 当日起 0.05%）+ 0.05% 滑点。
+                  {backtestResult.kpis.stampDutyPreCutoverTrades > 0 ||
+                  backtestResult.kpis.stampDutyPostCutoverTrades > 0 ? (
+                    <span className="ml-1.5" style={{ fontFamily: 'var(--number)' }}>
+                      [分期成交：0.10% {backtestResult.kpis.stampDutyPreCutoverTrades} 笔 / 0.05%{' '}
+                      {backtestResult.kpis.stampDutyPostCutoverTrades} 笔]
+                    </span>
+                  ) : null}
                 </p>
               </div>
               <span className="mystic-chip">共 {backtestResult.trades.length} 笔</span>
@@ -1240,7 +1569,7 @@ export function AShareChanlunWorkbench({
               </>
             ) : (
               <p className="mt-3 text-xs" style={{ color: 'var(--text-muted)' }}>
-                当前参数组合在选定回测窗口内暂无触发交易；可尝试放宽止损上限、开启更多买点类型或切换至 G1 / G3 预设。
+                当前参数组合在选定回测窗口内暂无触发交易；可尝试放宽基因/高位过滤、开启更多买点类型或切换至 V2 / G3 / G1 预设对比。
               </p>
             )}
           </section>

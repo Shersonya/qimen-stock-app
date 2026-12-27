@@ -170,13 +170,9 @@ export function StockPoolPageClient({
     stockCodes: string[];
   } | null>(null);
   const [mobileSection, setMobileSection] = useState<MobileSection>('manager');
-  const [autoSyncEnabled, setAutoSyncEnabled] = useState<boolean>(() =>
-    getAutoSyncDragonPoolEnabled(),
-  );
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState<boolean>(true);
   const [isSyncingDragonPool, setIsSyncingDragonPool] = useState(false);
-  const [lastSyncAsOf, setLastSyncAsOf] = useState<string | null>(() =>
-    getLastAutoSyncDragonPoolAsOf(),
-  );
+  const [lastSyncAsOf, setLastSyncAsOf] = useState<string | null>(null);
   const hasAutoSyncedOnMountRef = useRef(false);
   const isMobileViewport = useIsMobileViewport();
 

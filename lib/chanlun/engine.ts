@@ -27,6 +27,8 @@ export const FX_BOTTOM = -1 as const;
 const KLINE_COMBINE = 0 as const;
 const KLINE_INCLUDED = 2 as const;
 
+export type AShareBoardTag = '10cm' | '20cm' | '30cm';
+
 export type ChanlunBarInput = {
   tradeDate?: string;
   d?: string;
@@ -41,6 +43,13 @@ export type ChanlunBarInput = {
   c?: number;
   volume?: number;
   v?: number;
+  turnoverRate?: number;
+  amount?: number;
+  rawOpen?: number;
+  rawHigh?: number;
+  rawLow?: number;
+  rawClose?: number;
+  preCloseEx?: number;
 };
 
 export type ChanlunConfig = {
@@ -2195,6 +2204,62 @@ export function getAShareLimitPct(code: string): number {
   return 10;
 }
 
+export function getAShareBoardTag(code: string): AShareBoardTag {
+  const pct = getAShareLimitPct(code);
+  if (pct >= 30) return '30cm';
+  if (pct >= 20) return '20cm';
+  return '10cm';
+}
+
+export function isAShareStName(name?: string | null): boolean {
+  return /ST|退|PT/i.test(String(name ?? ''));
+}
+
+export function computeBoardAdaptiveStopPx(params: {
+  close: number;
+  atr14: number | null;
+  limitPct: number;
+  pivotStopPx?: number | null;
+  structuralStopPx?: number | null;
+  pivotPrice?: number | null;
+  isB1?: boolean;
+}): { stopPx: number; stopWidthPct: number; maxStopLossPct: number } {
+  const { close, atr14, limitPct, pivotStopPx, structuralStopPx, pivotPrice, isB1 = false } = params;
+  const is20cm = limitPct >= 20;
+  const maxStopLossPct = is20cm ? 20 : 14;
+  if (!(close > 0)) {
+    return { stopPx: 0, stopWidthPct: 0, maxStopLossPct };
+  }
+
+  let stopPx: number;
+  if (isB1) {
+    const atrVal = atr14 !== null && atr14 > 0 ? atr14 : close * 0.03;
+    const basePivot =
+      pivotPrice !== null && pivotPrice !== undefined && pivotPrice > 0
+        ? pivotPrice
+        : pivotStopPx ?? null;
+    const b1Raw =
+      basePivot !== null && basePivot > 0
+        ? Math.min(basePivot * 0.985, close - (is20cm ? 2.2 : 1.8) * atrVal)
+        : close * 0.9;
+    stopPx = round2(Math.max(close * (is20cm ? 0.82 : 0.88), Math.min(b1Raw, close * 0.94)));
+  } else {
+    const atrStop =
+      atr14 !== null && atr14 > 0
+        ? close - (is20cm ? 2.8 : 2.3) * atr14
+        : close * (is20cm ? 0.86 : 0.91);
+    const pS = pivotStopPx ?? structuralStopPx ?? null;
+    stopPx = round2(
+      pS !== null && pS > 0 && pS < close * 0.96
+        ? Math.max(atrStop, Math.min(pS, close * 0.95))
+        : atrStop,
+    );
+  }
+
+  const stopWidthPct = round2(((close - stopPx) / close) * 100);
+  return { stopPx, stopWidthPct, maxStopLossPct };
+}
+
 export function isAShareLimitUpClose(
   close: number,
   prevClose: number,
@@ -2650,12 +2715,28 @@ export type AShareChanlunChartBar = {
   close: number;
   volume: number;
   pctChg: number;
+  ma5: number | null;
   ma10: number | null;
   ma20: number | null;
   ma50: number | null;
+  ma60: number | null;
   atr14: number | null;
   isLimitUp: boolean;
   isLimitDown: boolean;
+  isLimitUpOpen: boolean;
+  isLimitDownOpen: boolean;
+  isLockedLimitUp: boolean;
+  isLockedLimitDown: boolean;
+  isExplodedLimitUp: boolean;
+  limitPct: number;
+  boardTag: AShareBoardTag;
+  turnoverRate: number | null;
+  amount: number | null;
+  rawOpen?: number;
+  rawHigh?: number;
+  rawLow?: number;
+  rawClose?: number;
+  preCloseEx?: number;
 };
 
 export type ChanlunBiVertex = {
@@ -2712,12 +2793,40 @@ export type AShareChanlunCausalBarState = {
   idx: number;
   date: string;
   close: number;
+  ma5: number | null;
   ma10: number | null;
   ma20: number | null;
   ma50: number | null;
+  ma60: number | null;
   atr14: number | null;
   isLimitUp: boolean;
   isLimitDown: boolean;
+  isLimitUpOpen: boolean;
+  isLimitDownOpen: boolean;
+  isLockedLimitUp: boolean;
+  isLockedLimitDown: boolean;
+  isExplodedLimitUp: boolean;
+  turnoverRate: number | null;
+  amount: number | null;
+  avgAmt20: number | null;
+  avgTurn20: number | null;
+  turnRatio20: number | null;
+  upperShadowRatio: number;
+  isBearish: boolean;
+  ret1: number;
+  ret5: number | null;
+  ret10: number | null;
+  rs20: number | null;
+  rs60: number | null;
+  luCount20: number;
+  strongGeneCount20: number;
+  lastGeneMid: number | null;
+  lastGeneDaysAgo: number | null;
+  pullbackVolToGene: number | null;
+  holdsGeneMid: boolean;
+  hiZone: boolean;
+  climaxTrap: boolean;
+  climaxTrapReason: string | null;
   lastSureLowPx: number | null;
   zgLevel: number | null;
   zdLevel: number | null;
@@ -2730,6 +2839,8 @@ export type AShareChanlunCausalBarState = {
 export type AShareChanlunSeriesAnalysis = {
   code: string;
   limitPct: number;
+  boardTag: AShareBoardTag;
+  isST: boolean;
   bars: AShareChanlunChartBar[];
   bis: ChanlunBiVertex[];
   strokes: ChanlunStroke[];
@@ -2750,6 +2861,7 @@ export type AShareChanlunSeriesAnalysis = {
     sellSignalsCount: number;
     limitUpDays: number;
     limitDownDays: number;
+    explodedLimitUpDays: number;
   };
 };
 
@@ -2812,9 +2924,13 @@ function buildBiVertices(
 export function analyzeAShareChanlunSeries(
   rawBars: readonly ChanlunBarInput[],
   code: string,
-  options: { configOverrides?: Partial<ChanlunConfig> } = {},
+  options: { configOverrides?: Partial<ChanlunConfig>; stockName?: string } = {},
 ): AShareChanlunSeriesAnalysis {
   const limitPct = getAShareLimitPct(code);
+  const boardTag = getAShareBoardTag(code);
+  const isST = isAShareStName(options.stockName);
+  const effLimitPct = isST && limitPct === 10 ? 5 : limitPct;
+  const is20cm = limitPct >= 20;
   const cfg: ChanlunConfig = options.configOverrides
     ? { ...DEFAULT_CHANLUN_CONFIG, ...options.configOverrides }
     : DEFAULT_CHANLUN_CONFIG;
@@ -2823,6 +2939,8 @@ export function analyzeAShareChanlunSeries(
     return {
       code,
       limitPct,
+      boardTag,
+      isST,
       bars: [],
       bis: [],
       strokes: [],
@@ -2843,6 +2961,7 @@ export function analyzeAShareChanlunSeries(
         sellSignalsCount: 0,
         limitUpDays: 0,
         limitDownDays: 0,
+        explodedLimitUpDays: 0,
       },
     };
   }
@@ -2852,23 +2971,103 @@ export function analyzeAShareChanlunSeries(
   computeUnitMacd(units);
 
   const closes = units.map((u) => u.c);
+  const ma5Arr = computeSmaSeries(closes, 5);
   const ma10Arr = computeSmaSeries(closes, 10);
   const ma20Arr = computeSmaSeries(closes, 20);
   const ma50Arr = computeSmaSeries(closes, 50);
+  const ma60Arr = computeSmaSeries(closes, 60);
   const atr14Arr = computeAtrSeries(units, 14);
 
   const bars: AShareChanlunChartBar[] = new Array(n);
   let limitUpDays = 0;
   let limitDownDays = 0;
+  let explodedLimitUpDays = 0;
 
   for (let i = 0; i < n; i += 1) {
+    const raw = rawBars[i]!;
+    const prevRaw = i > 0 ? rawBars[i - 1]! : null;
     const u = units[i]!;
     const prevC = i > 0 ? units[i - 1]!.c : u.o;
-    const pctChg = prevC > 0 ? round2(((u.c - prevC) / prevC) * 100) : 0;
-    const isLimitUp = i > 0 ? isAShareLimitUpClose(u.c, prevC, limitPct) : false;
-    const isLimitDown = i > 0 ? isAShareLimitDownClose(u.c, prevC, limitPct) : false;
+
+    const turnoverRate =
+      typeof raw.turnoverRate === 'number' && Number.isFinite(raw.turnoverRate) && raw.turnoverRate >= 0
+        ? round4(raw.turnoverRate)
+        : null;
+    const amount =
+      typeof raw.amount === 'number' && Number.isFinite(raw.amount) && raw.amount >= 0
+        ? Math.round(raw.amount)
+        : null;
+
+    const rawOpen =
+      typeof raw.rawOpen === 'number' && Number.isFinite(raw.rawOpen) && raw.rawOpen > 0
+        ? raw.rawOpen
+        : undefined;
+    const rawHigh =
+      typeof raw.rawHigh === 'number' && Number.isFinite(raw.rawHigh) && raw.rawHigh > 0
+        ? raw.rawHigh
+        : undefined;
+    const rawLow =
+      typeof raw.rawLow === 'number' && Number.isFinite(raw.rawLow) && raw.rawLow > 0
+        ? raw.rawLow
+        : undefined;
+    const rawClose =
+      typeof raw.rawClose === 'number' && Number.isFinite(raw.rawClose) && raw.rawClose > 0
+        ? raw.rawClose
+        : undefined;
+    const preCloseEx =
+      typeof raw.preCloseEx === 'number' && Number.isFinite(raw.preCloseEx) && raw.preCloseEx > 0
+        ? raw.preCloseEx
+        : undefined;
+    const prevRawClose =
+      prevRaw && typeof prevRaw.rawClose === 'number' && Number.isFinite(prevRaw.rawClose) && prevRaw.rawClose > 0
+        ? prevRaw.rawClose
+        : undefined;
+
+    const refRawPrev = preCloseEx ?? prevRawClose;
+    const hasExactRaw =
+      i > 0 &&
+      rawOpen !== undefined &&
+      rawHigh !== undefined &&
+      rawLow !== undefined &&
+      rawClose !== undefined &&
+      refRawPrev !== undefined &&
+      refRawPrev > 0;
+
+    let pctChg = 0;
+    let isLimitUp = false;
+    let isLimitDown = false;
+    let isLimitUpOpen = false;
+    let isLimitDownOpen = false;
+    let isLockedLimitUp = false;
+    let isLockedLimitDown = false;
+    let isExplodedLimitUp = false;
+
+    if (hasExactRaw) {
+      const preRound = round2(refRawPrev);
+      const limitUpPx = round2(preRound * (1 + effLimitPct / 100));
+      const limitDownPx = round2(preRound * (1 - effLimitPct / 100));
+      pctChg = round2(((rawClose - refRawPrev) / refRawPrev) * 100);
+      isLimitUp = rawClose >= limitUpPx - 0.005;
+      isLimitDown = rawClose <= limitDownPx + 0.005;
+      isLimitUpOpen = rawOpen >= limitUpPx - 0.005;
+      isLimitDownOpen = rawOpen <= limitDownPx + 0.005;
+      isLockedLimitUp = isLimitUpOpen && rawLow >= limitUpPx - 0.005;
+      isLockedLimitDown = isLimitDownOpen && rawHigh <= limitDownPx + 0.005;
+      isExplodedLimitUp = rawHigh >= limitUpPx - 0.005 && !isLimitUp;
+    } else {
+      pctChg = prevC > 0 ? round2(((u.c - prevC) / prevC) * 100) : 0;
+      isLimitUp = i > 0 ? isAShareLimitUpClose(u.c, prevC, effLimitPct) : false;
+      isLimitDown = i > 0 ? isAShareLimitDownClose(u.c, prevC, effLimitPct) : false;
+      isLimitUpOpen = i > 0 ? isAShareLimitUpClose(u.o, prevC, effLimitPct) : false;
+      isLimitDownOpen = i > 0 ? isAShareLimitDownClose(u.o, prevC, effLimitPct) : false;
+      isLockedLimitUp = isLimitUpOpen && isAShareLimitUpClose(u.l, prevC, effLimitPct);
+      isLockedLimitDown = isLimitDownOpen && isAShareLimitDownClose(u.h, prevC, effLimitPct);
+      isExplodedLimitUp = i > 0 && isAShareLimitUpClose(u.h, prevC, effLimitPct) && !isLimitUp;
+    }
+
     if (isLimitUp) limitUpDays += 1;
     if (isLimitDown) limitDownDays += 1;
+    if (isExplodedLimitUp) explodedLimitUpDays += 1;
 
     bars[i] = {
       idx: i,
@@ -2879,13 +3078,67 @@ export function analyzeAShareChanlunSeries(
       close: u.c,
       volume: u.v,
       pctChg,
+      ma5: ma5Arr[i] != null ? round2(ma5Arr[i]!) : null,
       ma10: ma10Arr[i] != null ? round2(ma10Arr[i]!) : null,
       ma20: ma20Arr[i] != null ? round2(ma20Arr[i]!) : null,
       ma50: ma50Arr[i] != null ? round2(ma50Arr[i]!) : null,
+      ma60: ma60Arr[i] != null ? round2(ma60Arr[i]!) : null,
       atr14: atr14Arr[i] != null ? round2(atr14Arr[i]!) : null,
       isLimitUp,
       isLimitDown,
+      isLimitUpOpen,
+      isLimitDownOpen,
+      isLockedLimitUp,
+      isLockedLimitDown,
+      isExplodedLimitUp,
+      limitPct: effLimitPct,
+      boardTag,
+      turnoverRate,
+      amount,
+      ...(rawOpen !== undefined ? { rawOpen } : {}),
+      ...(rawHigh !== undefined ? { rawHigh } : {}),
+      ...(rawLow !== undefined ? { rawLow } : {}),
+      ...(rawClose !== undefined ? { rawClose } : {}),
+      ...(preCloseEx !== undefined ? { preCloseEx } : {}),
     };
+  }
+
+  // Strictly causal rolling microstructure accumulators (Module A/B/D/E)
+  const avgAmt20Arr: Array<number | null> = new Array(n).fill(null);
+  const avgTurn20Arr: Array<number | null> = new Array(n).fill(null);
+  const avgVol20IncArr: number[] = new Array(n).fill(0);
+  let sumAmt20 = 0;
+  let cntAmt20 = 0;
+  let sumTurn20 = 0;
+  let cntTurn20 = 0;
+  let sumVol20Inc = 0;
+
+  for (let i = 0; i < n; i += 1) {
+    const b = bars[i]!;
+    if (b.amount !== null) {
+      sumAmt20 += b.amount;
+      cntAmt20 += 1;
+    }
+    if (b.turnoverRate !== null) {
+      sumTurn20 += b.turnoverRate;
+      cntTurn20 += 1;
+    }
+    sumVol20Inc += b.volume;
+    if (i >= 20) {
+      const drop = bars[i - 20]!;
+      if (drop.amount !== null) {
+        sumAmt20 -= drop.amount;
+        cntAmt20 -= 1;
+      }
+      if (drop.turnoverRate !== null) {
+        sumTurn20 -= drop.turnoverRate;
+        cntTurn20 -= 1;
+      }
+      sumVol20Inc -= drop.volume;
+    }
+    avgAmt20Arr[i] = cntAmt20 > 0 ? Math.round(sumAmt20 / cntAmt20) : null;
+    avgTurn20Arr[i] = cntTurn20 > 0 ? round4(sumTurn20 / cntTurn20) : null;
+    avgVol20IncArr[i] = sumVol20Inc / Math.min(20, i + 1);
   }
 
   const klcList: MergedKLine[] = [];
@@ -3328,16 +3581,108 @@ export function analyzeAShareChanlunSeries(
       }
     }
 
+    // Strictly causal V2 microstructure features at bar `t`
+    const ret1 = t > 0 && units[t - 1]!.c > 0 ? round4(klu.c / units[t - 1]!.c - 1) : 0;
+    const ret5 = t >= 5 && units[t - 5]!.c > 0 ? round4(klu.c / units[t - 5]!.c - 1) : null;
+    const ret10 = t >= 10 && units[t - 10]!.c > 0 ? round4(klu.c / units[t - 10]!.c - 1) : null;
+    const rs20 = t >= 20 && units[t - 20]!.c > 0 ? round4(klu.c / units[t - 20]!.c - 1) : null;
+    const rs60 = t >= 60 && units[t - 60]!.c > 0 ? round4(klu.c / units[t - 60]!.c - 1) : null;
+
+    const avgAmt20 = avgAmt20Arr[t] ?? null;
+    const avgTurn20 = avgTurn20Arr[t] ?? null;
+    const turnRatio20 =
+      barAtT.turnoverRate !== null && avgTurn20 !== null && avgTurn20 > 0
+        ? round4(barAtT.turnoverRate / avgTurn20)
+        : barAtT.turnoverRate === null && avgVol20IncArr[t]! > 0 && klu.v > 0
+          ? round4(klu.v / avgVol20IncArr[t]!)
+          : null;
+    const rangeAtT = Math.max(klu.h - klu.l, 1e-8);
+    const upperShadowRatio = round4((klu.h - Math.max(klu.o, klu.c)) / rangeAtT);
+    const isBearish = klu.c < klu.o;
+
+    // 20-day limit-up / strong-surge gene strictly in [t-20..t-1]
+    const geneSurgeThresh = effLimitPct * 0.7;
+    let luCount20 = 0;
+    let strongGeneCount20 = 0;
+    let lastGeneIdx = -1;
+    for (let k = Math.max(0, t - 20); k < t; k += 1) {
+      const bk = bars[k]!;
+      if (bk.isLimitUp) {
+        luCount20 += 1;
+        strongGeneCount20 += 1;
+        lastGeneIdx = k;
+      } else if (bk.pctChg >= geneSurgeThresh) {
+        strongGeneCount20 += 1;
+        lastGeneIdx = k;
+      }
+    }
+    let lastGeneMid: number | null = null;
+    let lastGeneDaysAgo: number | null = null;
+    let pullbackVolToGene: number | null = null;
+    if (lastGeneIdx >= 0) {
+      const gb = units[lastGeneIdx]!;
+      lastGeneMid = round4((gb.o + gb.c) / 2);
+      lastGeneDaysAgo = t - lastGeneIdx;
+      pullbackVolToGene = gb.v > 0 ? round4(klu.v / gb.v) : null;
+    }
+    const holdsGeneMid =
+      lastGeneMid !== null && lastGeneMid > 0 && klu.c >= lastGeneMid * 0.985;
+
+    // High-zone climax / exploded-board trap guard (entry-only, exempts 1/1p in backtest)
+    const hiZone =
+      (rs20 !== null && rs20 >= (is20cm ? 0.3 : 0.18)) ||
+      (ret10 !== null && ret10 >= (is20cm ? 0.25 : 0.15));
+    const climaxTurnTrap =
+      turnRatio20 !== null &&
+      turnRatio20 >= 2.5 &&
+      (isBearish || upperShadowRatio >= 0.4);
+    const climaxTrap = hiZone && (barAtT.isExplodedLimitUp || climaxTurnTrap);
+    const climaxTrapReason = !climaxTrap
+      ? null
+      : barAtT.isExplodedLimitUp
+        ? '高位炸板派发陷阱'
+        : isBearish
+          ? '高位放量阴线派发'
+          : '高位放量长上影滞涨';
+
     dailyStates[t] = {
       idx: t,
       date: klu.d,
       close: round2(klu.c),
+      ma5: barAtT.ma5,
       ma10: barAtT.ma10,
       ma20: barAtT.ma20,
       ma50: barAtT.ma50,
+      ma60: barAtT.ma60,
       atr14: barAtT.atr14,
       isLimitUp: barAtT.isLimitUp,
       isLimitDown: barAtT.isLimitDown,
+      isLimitUpOpen: barAtT.isLimitUpOpen,
+      isLimitDownOpen: barAtT.isLimitDownOpen,
+      isLockedLimitUp: barAtT.isLockedLimitUp,
+      isLockedLimitDown: barAtT.isLockedLimitDown,
+      isExplodedLimitUp: barAtT.isExplodedLimitUp,
+      turnoverRate: barAtT.turnoverRate,
+      amount: barAtT.amount,
+      avgAmt20,
+      avgTurn20,
+      turnRatio20,
+      upperShadowRatio,
+      isBearish,
+      ret1,
+      ret5,
+      ret10,
+      rs20,
+      rs60,
+      luCount20,
+      strongGeneCount20,
+      lastGeneMid,
+      lastGeneDaysAgo,
+      pullbackVolToGene,
+      holdsGeneMid,
+      hiZone,
+      climaxTrap,
+      climaxTrapReason,
       lastSureLowPx: lastSureLowPx !== null ? round2(lastSureLowPx) : null,
       zgLevel,
       zdLevel,
@@ -3368,6 +3713,8 @@ export function analyzeAShareChanlunSeries(
   return {
     code,
     limitPct,
+    boardTag,
+    isST,
     bars,
     bis: buildBiVertices(finalStrokes, finalFormingStroke),
     strokes: finalStrokes,
@@ -3388,6 +3735,7 @@ export function analyzeAShareChanlunSeries(
       sellSignalsCount,
       limitUpDays,
       limitDownDays,
+      explodedLimitUpDays,
     },
   };
 }
