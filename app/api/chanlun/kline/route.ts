@@ -2,6 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { MOCK_STOCKS } from '@/data/stocks';
 import {
+  computeCausalBreadthSeries,
+  evaluateAShareV3Regime,
+  type AShareV3SentimentEvaluation,
+  type AShareV3SentimentState,
+  type AShareV3SentimentStateCn,
+} from '@/lib/chanlun/backtest';
+import {
   getAShareBoardTag,
   getAShareLimitPct,
   type AShareBoardTag,
@@ -44,6 +51,32 @@ export type ChanlunLiveBreadthSnapshot = {
   limitDownCount: number;
   explodedCount: number;
   explodedRate: number;
+  blastRate1d?: number | null;
+  blastRate3d?: number | null;
+  yestLuPrem1d?: number | null;
+  yestLuPrem3d?: number | null;
+  maxHeight?: number | null;
+  promoRate?: number | null;
+  source?: string;
+};
+
+export type ChanlunSentimentSeriesPoint = {
+  date: string;
+  state: AShareV3SentimentState;
+  stateCn: AShareV3SentimentStateCn;
+  pctAboveMa20: number | null;
+  dBreadth5: number;
+  limitUpCount: number;
+  limitDownCount: number;
+  explodedCount: number;
+  blastRate1d: number;
+  blastRate3d: number;
+  yestLuPrem1d: number;
+  yestLuPrem3d: number;
+  maxHeight: number;
+  regimeBudgetPct: number;
+  recommendedSlots: number;
+  isProxyTelemetry: boolean;
 };
 
 export type ChanlunKlineResponse = {
@@ -61,6 +94,8 @@ export type ChanlunKlineResponse = {
     csi1000?: ChanlunBenchmarkPoint[];
   };
   liveBreadth?: ChanlunLiveBreadthSnapshot | null;
+  sentimentTelemetry?: AShareV3SentimentEvaluation | null;
+  sentimentSeries?: ChanlunSentimentSeriesPoint[];
 };
 
 const QUICK_SAMPLE_NAMES: Record<string, string> = {
@@ -445,6 +480,19 @@ async function getLiveBreadthSnapshotSafe(): Promise<ChanlunLiveBreadthSnapshot 
     const explodedRate = Number.isFinite(rawZbRate)
       ? round4(rawZbRate > 1 ? rawZbRate / 100 : rawZbRate)
       : 0;
+    const rawPrem = packet.sentiment?.prem;
+    const yestLuPrem1d =
+      rawPrem !== null && rawPrem !== undefined && Number.isFinite(Number(rawPrem))
+        ? round4(Number(rawPrem) / 100)
+        : null;
+    const rawMaxLb = Number(packet.sentiment?.maxLb ?? 0);
+    const maxHeight = Number.isFinite(rawMaxLb) && rawMaxLb >= 0 ? Math.round(rawMaxLb) : 0;
+    const rawPromo = packet.sentiment?.promo;
+    const promoRate =
+      rawPromo !== null && rawPromo !== undefined && Number.isFinite(Number(rawPromo))
+        ? round4(Number(rawPromo) > 1 ? Number(rawPromo) / 100 : Number(rawPromo))
+        : null;
+
     return {
       asOf: packet.asOf,
       pctAboveMa20,
@@ -452,6 +500,13 @@ async function getLiveBreadthSnapshotSafe(): Promise<ChanlunLiveBreadthSnapshot 
       limitDownCount: Number(packet.sentiment?.dtN ?? 0),
       explodedCount: Number(packet.sentiment?.zbN ?? 0),
       explodedRate,
+      blastRate1d: explodedRate,
+      blastRate3d: null,
+      yestLuPrem1d,
+      yestLuPrem3d: null,
+      maxHeight,
+      promoRate,
+      source: packet.sentiment?.source ?? loaded.source,
     };
   } catch {
     return null;
@@ -538,17 +593,57 @@ export async function GET(request: NextRequest) {
       );
     }
 
+    const boardTag = getAShareBoardTag(rawCode);
+    const asOfDate = bars.at(-1)!.tradeDate;
+    const breadthSeries = computeCausalBreadthSeries({
+      csi300Bars: benchmarks.csi300,
+      chinextBars: benchmarks.chinext,
+      csi1000Bars: benchmarks.csi1000,
+      liveBreadthSnapshot: liveBreadth,
+    });
+    const firstBarDate = bars[0]?.tradeDate ?? '';
+    const sentimentSeries: ChanlunSentimentSeriesPoint[] = breadthSeries
+      .filter((pt) => pt.date >= firstBarDate && pt.date <= asOfDate)
+      .map((pt) => {
+        const ev = evaluateAShareV3Regime(pt, boardTag, { recommendedMaxSlots: 8 });
+        return {
+          date: pt.date,
+          state: ev.state,
+          stateCn: ev.stateCn,
+          pctAboveMa20: ev.pctAboveMa20,
+          dBreadth5: ev.dBreadth5,
+          limitUpCount: ev.limitUpCount,
+          limitDownCount: ev.limitDownCount,
+          explodedCount: ev.explodedCount,
+          blastRate1d: ev.blastRate1d,
+          blastRate3d: ev.blastRate3d,
+          yestLuPrem1d: ev.yestLuPrem1d,
+          yestLuPrem3d: ev.yestLuPrem3d,
+          maxHeight: ev.maxHeight,
+          regimeBudgetPct: ev.regimeBudgetPct,
+          recommendedSlots: ev.recommendedSlots,
+          isProxyTelemetry: ev.isProxyTelemetry,
+        };
+      });
+    const latestBreadthPt =
+      breadthSeries.filter((pt) => pt.date <= asOfDate).at(-1) ?? null;
+    const sentimentTelemetry = evaluateAShareV3Regime(latestBreadthPt, boardTag, {
+      recommendedMaxSlots: 8,
+    });
+
     const payload: ChanlunKlineResponse = {
       code: rawCode,
       name: resolveStockName(rawCode),
       market,
       limitPct: getAShareLimitPct(rawCode),
-      boardTag: getAShareBoardTag(rawCode),
-      asOf: bars.at(-1)!.tradeDate,
+      boardTag,
+      asOf: asOfDate,
       source,
       bars,
       benchmarks,
       liveBreadth,
+      sentimentTelemetry,
+      sentimentSeries,
     };
 
     klineCache.set(rawCode, {

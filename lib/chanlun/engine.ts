@@ -2811,6 +2811,7 @@ export type AShareChanlunCausalBarState = {
   avgAmt20: number | null;
   avgTurn20: number | null;
   turnRatio20: number | null;
+  volRatio20: number | null;
   upperShadowRatio: number;
   isBearish: boolean;
   ret1: number;
@@ -3107,14 +3108,26 @@ export function analyzeAShareChanlunSeries(
   const avgAmt20Arr: Array<number | null> = new Array(n).fill(null);
   const avgTurn20Arr: Array<number | null> = new Array(n).fill(null);
   const avgVol20IncArr: number[] = new Array(n).fill(0);
+  const avgVol20PrevArr: Array<number | null> = new Array(n).fill(null);
   let sumAmt20 = 0;
   let cntAmt20 = 0;
   let sumTurn20 = 0;
   let cntTurn20 = 0;
   let sumVol20Inc = 0;
+  let sumVol20Prev = 0;
 
   for (let i = 0; i < n; i += 1) {
     const b = bars[i]!;
+    if (i >= 20) {
+      avgVol20PrevArr[i] = sumVol20Prev / 20;
+    } else if (i > 0) {
+      avgVol20PrevArr[i] = sumVol20Prev / i;
+    }
+    sumVol20Prev += b.volume;
+    if (i >= 20) {
+      sumVol20Prev -= bars[i - 20]!.volume;
+    }
+
     if (b.amount !== null) {
       sumAmt20 += b.amount;
       cntAmt20 += 1;
@@ -3590,6 +3603,11 @@ export function analyzeAShareChanlunSeries(
 
     const avgAmt20 = avgAmt20Arr[t] ?? null;
     const avgTurn20 = avgTurn20Arr[t] ?? null;
+    const avgVol20Prev = avgVol20PrevArr[t] ?? null;
+    const volRatio20 =
+      avgVol20Prev !== null && avgVol20Prev > 0 && klu.v >= 0
+        ? round4(klu.v / avgVol20Prev)
+        : null;
     const turnRatio20 =
       barAtT.turnoverRate !== null && avgTurn20 !== null && avgTurn20 > 0
         ? round4(barAtT.turnoverRate / avgTurn20)
@@ -3667,6 +3685,7 @@ export function analyzeAShareChanlunSeries(
       avgAmt20,
       avgTurn20,
       turnRatio20,
+      volRatio20,
       upperShadowRatio,
       isBearish,
       ret1,

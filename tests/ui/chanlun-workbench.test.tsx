@@ -41,7 +41,7 @@ describe('AShareChanlunWorkbench', () => {
     );
   });
 
-  it('loads 300308 chart with V2 default preset, V2 diagnostic badges, switches all 4 presets, tunes parameters live, and supports pool quick-jump', async () => {
+  it('loads 300308 chart with V3 default preset, V3 5-state sentiment telemetry card, switches all 5 presets, tunes V3 zombie parameters live, and supports pool quick-jump', async () => {
     const user = userEvent.setup();
 
     createPool('龙头×缠论观察池', [
@@ -73,6 +73,17 @@ describe('AShareChanlunWorkbench', () => {
     expect(await screen.findByTestId('chanlun-stock-summary')).toHaveTextContent('300308');
     expect(screen.getByTestId('chanlun-stock-summary')).toHaveTextContent('中际旭创');
     expect(screen.getByTestId('chanlun-board-badge')).toHaveTextContent('20cm');
+
+    // V3 5-state sentiment telemetry card & metrics
+    expect(screen.getByTestId('chanlun-v3-sentiment-card')).toBeInTheDocument();
+    expect(screen.getByTestId('chanlun-v3-state-badge')).toHaveTextContent('V3 五态情绪');
+    expect(screen.getByTestId('chanlun-v3-budget-slots')).toHaveTextContent('槽');
+    expect(screen.getByTestId('chanlun-v3-metric-prem')).toHaveTextContent('昨涨停3日溢价');
+    expect(screen.getByTestId('chanlun-v3-metric-blast')).toHaveTextContent('3日炸板率');
+    expect(screen.getByTestId('chanlun-v3-metric-limits')).toHaveTextContent('涨停 / 跌停 / 炸板');
+    expect(screen.getByTestId('chanlun-v3-metric-breadth')).toHaveTextContent('5日斜率');
+
+    // Legacy V2 diagnostics badges preserved
     expect(screen.getByTestId('chanlun-v2-diagnostics')).toBeInTheDocument();
     expect(screen.getByTestId('chanlun-v2-regime-badge')).toBeInTheDocument();
     expect(screen.getByTestId('chanlun-v2-gene-badge')).toHaveTextContent('涨停基因(20D)');
@@ -81,12 +92,30 @@ describe('AShareChanlunWorkbench', () => {
     expect(screen.getByTestId('chanlun-v2-stop-badge')).toHaveTextContent('T+1 止损位');
     expect(screen.getByTestId('chanlun-kline-canvas')).toBeInTheDocument();
     expect(screen.getByTestId('chanlun-equity-curve')).toBeInTheDocument();
-    expect(screen.getByTestId('chanlun-active-preset-badge')).toHaveTextContent('V2 A股原生');
+
+    // Default preset is now V3 A股情绪+利用
+    expect(screen.getByTestId('chanlun-active-preset-badge')).toHaveTextContent('V3 情绪利用');
+    expect(screen.getByTestId('chanlun-toggle-breadthgate')).toHaveTextContent('V3 五态情绪门控：开启');
+    expect(screen.getByTestId('chanlun-toggle-zombie')).toHaveTextContent('已开启');
+    expect(screen.getByTestId('chanlun-stat-zombie-exits')).toHaveTextContent('僵尸止损');
     expect(screen.getByTestId('chanlun-buytype-b2s')).not.toBeChecked();
     expect(screen.getByTestId('chanlun-buytype-b3a')).not.toBeChecked();
     expect(screen.getByTestId('chanlun-buytype-b3b')).toBeChecked();
     expect(screen.getByTestId('chanlun-buytype-donchian20d')).toBeChecked();
     expect(screen.getByTestId('chanlun-buytype-zgBreakout')).not.toBeChecked();
+
+    // Tune V3 zombie parameters live -> switches preset badge to custom
+    await user.click(screen.getByTestId('chanlun-zombie-days-8'));
+    expect(screen.getByTestId('chanlun-active-preset-badge')).toHaveTextContent('自定义参数');
+    expect(screen.getByTestId('chanlun-zombie-days-8')).toHaveAttribute('aria-pressed', 'true');
+    await user.click(screen.getByTestId('chanlun-zombie-vol-0.80'));
+    expect(screen.getByTestId('chanlun-zombie-vol-0.80')).toHaveAttribute('aria-pressed', 'true');
+
+    // Switch to V2 preset -> disables zombie stop & switches to V2 dual-index breadth
+    await user.click(screen.getByTestId('chanlun-preset-v2_ashare'));
+    expect(screen.getByTestId('chanlun-active-preset-badge')).toHaveTextContent('V2 A股原生');
+    expect(screen.getByTestId('chanlun-toggle-breadthgate')).toHaveTextContent('V2 双指数宽度门控：开启');
+    expect(screen.getByTestId('chanlun-toggle-zombie')).toHaveTextContent('已关闭');
 
     // Switch to G3 preset and verify legacy G3 configuration
     await user.click(screen.getByTestId('chanlun-preset-g3_breadth'));
@@ -112,9 +141,10 @@ describe('AShareChanlunWorkbench', () => {
     expect(screen.getByTestId('chanlun-active-preset-badge')).toHaveTextContent('自定义参数');
     expect(screen.getByTestId('chanlun-toggle-breadthgate')).toHaveTextContent('开启');
 
-    // Switch back to V2 preset
-    await user.click(screen.getByTestId('chanlun-preset-v2_ashare'));
-    expect(screen.getByTestId('chanlun-active-preset-badge')).toHaveTextContent('V2 A股原生');
+    // Switch back to V3 preset
+    await user.click(screen.getByTestId('chanlun-preset-v3_ashare'));
+    expect(screen.getByTestId('chanlun-active-preset-badge')).toHaveTextContent('V3 情绪利用');
+    expect(screen.getByTestId('chanlun-toggle-zombie')).toHaveTextContent('已开启');
 
     // Layer toggles
     const bisLayerBtn = screen.getByTestId('chanlun-layer-bis');

@@ -1,4 +1,8 @@
 import type { ChanlunKlineResponse } from '@/app/api/chanlun/kline/route';
+import {
+  computeCausalBreadthSeries,
+  evaluateAShareV3Regime,
+} from '@/lib/chanlun/backtest';
 import { getAShareBoardTag, getAShareLimitPct } from '@/lib/chanlun/engine';
 import { getSupportedMarketFromStockCode } from '@/lib/markets';
 
@@ -114,16 +118,66 @@ export function buildDemoChanlunKline(rawCode = '300308'): ChanlunKlineResponse 
     csi1000.push({ tradeDate, close: idx1000 });
   }
 
+  const asOf = bars.at(-1)!.tradeDate;
+  const demoLiveBreadth: NonNullable<ChanlunKlineResponse['liveBreadth']> = {
+    asOf,
+    pctAboveMa20: 0.56,
+    limitUpCount: 58,
+    limitDownCount: 6,
+    explodedCount: 18,
+    explodedRate: 0.2368,
+    blastRate1d: 0.2368,
+    blastRate3d: 0.265,
+    yestLuPrem1d: 0.0215,
+    yestLuPrem3d: 0.0195,
+    maxHeight: 5,
+    promoRate: 0.24,
+    source: 'demo_fixture',
+  };
+  const breadthSeries = computeCausalBreadthSeries({
+    csi300Bars: csi300,
+    chinextBars: chinext,
+    csi1000Bars: csi1000,
+    liveBreadthSnapshot: demoLiveBreadth,
+  });
+  const latestBreadthPt = breadthSeries.at(-1) ?? null;
+  const sentimentTelemetry = evaluateAShareV3Regime(latestBreadthPt, boardTag, {
+    recommendedMaxSlots: 8,
+  });
+  const sentimentSeries = breadthSeries.map((pt) => {
+    const ev = evaluateAShareV3Regime(pt, boardTag, { recommendedMaxSlots: 8 });
+    return {
+      date: pt.date,
+      state: ev.state,
+      stateCn: ev.stateCn,
+      pctAboveMa20: ev.pctAboveMa20,
+      dBreadth5: ev.dBreadth5,
+      limitUpCount: ev.limitUpCount,
+      limitDownCount: ev.limitDownCount,
+      explodedCount: ev.explodedCount,
+      blastRate1d: ev.blastRate1d,
+      blastRate3d: ev.blastRate3d,
+      yestLuPrem1d: ev.yestLuPrem1d,
+      yestLuPrem3d: ev.yestLuPrem3d,
+      maxHeight: ev.maxHeight,
+      regimeBudgetPct: ev.regimeBudgetPct,
+      recommendedSlots: ev.recommendedSlots,
+      isProxyTelemetry: ev.isProxyTelemetry,
+    };
+  });
+
   return {
     code,
     name: DEMO_NAMES[code] ?? `演示标的 ${code}`,
     market,
     limitPct,
     boardTag,
-    asOf: bars.at(-1)!.tradeDate,
+    asOf,
     source: 'demo_fixture',
     bars,
     benchmarks: { csi300, chinext, csi1000 },
-    liveBreadth: null,
+    liveBreadth: demoLiveBreadth,
+    sentimentTelemetry,
+    sentimentSeries,
   };
 }

@@ -1,5 +1,5 @@
 /**
- * Strictly Causal A-Share Chanlun Real-Constraint Backtest Engine (V2 A-Share Native + Legacy Presets).
+ * Strictly Causal A-Share Chanlun Real-Constraint Backtest Engine (V3 Sentiment+Util + V2 + Legacy Presets).
  *
  * Pure TypeScript, zero external dependencies.
  * Enforces real A-share trading microstructure:
@@ -9,12 +9,13 @@
  * - Board-exact locked limit-down exit deferral (一字跌停卖不出顺延 + 额外跳空损失追踪)
  * - Limit-up lock holding rule (涨停锁仓不因趋势/卖点提前下车)
  * - Bilateral commission + historical A-share sell stamp duty (0.10% pre-2023-08-28 / 0.05% from 2023-08-28) + slippage
+ * - V3 5-State A-Share Sentiment Cycle gate (MAIN_UP 100% / LAUNCH 90% / ICE_REBOUND 80% / HIGH_DIVERGENCE 50% / FREEZE_EBB 0%)
+ * - V3 Volume-Dry Zombie Time-Stop (hold >= 7d, ret < +2%, close < MA10, volR < 0.85, strictly T+1 & limit-down deferred)
  * - V2 Dual-Index board routing (10cm -> CSI300, 20cm -> ChiNext/CSI1000) & 4-tier market breadth gate
- *   (ATTACK 100% / SELECTIVE 50% / ICE_RECOVERY 67% 1/1p-only / FREEZE 0%)
  * - High-zone climax / exploded-board trap guard (entry-only, exempting 1/1p)
  * - 20-day limit-up / strong-surge gene + midpoint support filter
  * - Board-adaptive stops (10cm max 14% / 2.3x ATR, 20cm max 20% / 2.8x ATR) & A-share swing-cycle + fixed 1/1p exit
- * - Legacy B0 / G1 / G3 presets preserved verbatim for side-by-side comparison.
+ * - Legacy V2 / G3 / G1 / B0 presets preserved verbatim for side-by-side comparison.
  */
 
 import {
@@ -29,7 +30,10 @@ import {
   type AShareChanlunSignalKind,
   type ChanlunBarInput,
 } from '@/lib/chanlun/engine';
-import type { MarketBreadthRegime } from '@/lib/contracts/dragon-head-v2';
+import type {
+  DragonHeadV2Snapshot,
+  MarketBreadthRegime,
+} from '@/lib/contracts/dragon-head-v2';
 
 export const STAMP_DUTY_CUTOVER_DATE = '2023-08-28';
 export const STAMP_DUTY_PRE_CUTOVER_RATE = 0.001;
@@ -45,6 +49,7 @@ export const V2_ASHARE_SIGNAL_KINDS: readonly AShareChanlunSignalKind[] = Object
 ]);
 
 export type AShareChanlunPresetId =
+  | 'v3_ashare'
   | 'v2_ashare'
   | 'b0_legacy'
   | 'g1_graft'
@@ -68,8 +73,25 @@ export type AShareChanlunStopLossMode = 'board_adaptive' | 'pivot_bottom' | 'str
 export type AShareChanlunExitMode = 'ashare_swing_v2' | 'trend_defense' | 'chanlun_sell';
 export type AShareChanlunMaxStopLossPct = 'board_adaptive' | 14 | 15 | 20 | null;
 export type AShareChanlunLookbackYears = 1 | 2 | 3;
-export type AShareChanlunRegimeGateMode = 'none' | 'g3_legacy' | 'v2_dual_breadth';
+export type AShareChanlunRegimeGateMode =
+  | 'none'
+  | 'g3_legacy'
+  | 'v2_dual_breadth'
+  | 'v3_5state';
 export type AShareV2RegimeTier = 'ATTACK' | 'SELECTIVE' | 'ICE_RECOVERY' | 'FREEZE';
+export type AShareV3SentimentState =
+  | 'MAIN_UP'
+  | 'LAUNCH'
+  | 'ICE_REBOUND'
+  | 'HIGH_DIVERGENCE'
+  | 'FREEZE_EBB';
+export type AShareV3SentimentStateCn =
+  | '主升'
+  | '启动'
+  | '冰点修复'
+  | '高位分歧'
+  | '退潮冰封';
+export type AShareChanlunExitTag = 'ZOMBIE_DRY';
 
 export type AShareChanlunBacktestConfig = {
   preset: AShareChanlunPresetId;
@@ -80,6 +102,7 @@ export type AShareChanlunBacktestConfig = {
   exitMode: AShareChanlunExitMode;
   enableBreadthGate: boolean;
   regimeGateMode?: AShareChanlunRegimeGateMode;
+  sentimentGateMode?: AShareChanlunRegimeGateMode;
   enableHygieneFilter?: boolean;
   enableClimaxGuard?: boolean;
   enableGeneFilter?: boolean;
@@ -87,6 +110,11 @@ export type AShareChanlunBacktestConfig = {
   swingWindowDays?: number;
   swingMaxDays?: number;
   b1MaxDays?: number;
+  zombieExitEnabled?: boolean;
+  zombieMinHoldDays?: number;
+  zombieMaxRetPct?: number;
+  zombieMaxVolRatio?: number;
+  recommendedMaxSlots?: number;
   lookbackYears: AShareChanlunLookbackYears;
   initialCapital: number;
   commissionRate: number;
@@ -120,6 +148,49 @@ export const CHANLUN_BACKTEST_PRESETS: Record<
   Exclude<AShareChanlunPresetId, 'custom'>,
   AShareChanlunPresetMeta
 > = {
+  v3_ashare: {
+    id: 'v3_ashare',
+    name: 'V3 A股情绪+利用',
+    shortName: 'V3 情绪利用',
+    description:
+      '5态A股情绪周期门控（主升100%/启动90%/冰点修复80%/高位分歧50%/退潮冰封0%）+ 缩量僵尸仓位时间止损（≥7日/收益<2%/破MA10/量比<0.85），完整保留V2分板双核与零前视约束。',
+    config: {
+      preset: 'v3_ashare',
+      buyTypes: {
+        b1: true,
+        b2: true,
+        b2s: false,
+        b3: true,
+        b3a: false,
+        b3b: true,
+        firstYin: true,
+        breakout: true,
+        zgBreakout: false,
+        donchian20d: true,
+      },
+      stopLossMode: 'board_adaptive',
+      maxStopLossPct: 'board_adaptive',
+      limitUpLock: true,
+      exitMode: 'ashare_swing_v2',
+      enableBreadthGate: true,
+      regimeGateMode: 'v3_5state',
+      sentimentGateMode: 'v3_5state',
+      enableHygieneFilter: true,
+      enableClimaxGuard: true,
+      enableGeneFilter: true,
+      useHistoricalStampDuty: true,
+      swingWindowDays: 10,
+      swingMaxDays: 25,
+      b1MaxDays: 15,
+      zombieExitEnabled: true,
+      zombieMinHoldDays: 7,
+      zombieMaxRetPct: 2.0,
+      zombieMaxVolRatio: 0.85,
+      recommendedMaxSlots: 8,
+      lookbackYears: 2,
+      ...V2_FRICTION,
+    },
+  },
   v2_ashare: {
     id: 'v2_ashare',
     name: 'V2 A股原生双核',
@@ -146,6 +217,7 @@ export const CHANLUN_BACKTEST_PRESETS: Record<
       exitMode: 'ashare_swing_v2',
       enableBreadthGate: true,
       regimeGateMode: 'v2_dual_breadth',
+      sentimentGateMode: 'v2_dual_breadth',
       enableHygieneFilter: true,
       enableClimaxGuard: true,
       enableGeneFilter: true,
@@ -153,6 +225,11 @@ export const CHANLUN_BACKTEST_PRESETS: Record<
       swingWindowDays: 10,
       swingMaxDays: 25,
       b1MaxDays: 15,
+      zombieExitEnabled: false,
+      zombieMinHoldDays: 7,
+      zombieMaxRetPct: 2.0,
+      zombieMaxVolRatio: 0.85,
+      recommendedMaxSlots: 6,
       lookbackYears: 2,
       ...V2_FRICTION,
     },
@@ -182,10 +259,12 @@ export const CHANLUN_BACKTEST_PRESETS: Record<
       exitMode: 'trend_defense',
       enableBreadthGate: true,
       regimeGateMode: 'g3_legacy',
+      sentimentGateMode: 'g3_legacy',
       enableHygieneFilter: false,
       enableClimaxGuard: false,
       enableGeneFilter: false,
       useHistoricalStampDuty: true,
+      zombieExitEnabled: false,
       lookbackYears: 2,
       ...BASE_FRICTION,
     },
@@ -215,10 +294,12 @@ export const CHANLUN_BACKTEST_PRESETS: Record<
       exitMode: 'trend_defense',
       enableBreadthGate: false,
       regimeGateMode: 'none',
+      sentimentGateMode: 'none',
       enableHygieneFilter: false,
       enableClimaxGuard: false,
       enableGeneFilter: false,
       useHistoricalStampDuty: true,
+      zombieExitEnabled: false,
       lookbackYears: 2,
       ...BASE_FRICTION,
     },
@@ -248,10 +329,12 @@ export const CHANLUN_BACKTEST_PRESETS: Record<
       exitMode: 'chanlun_sell',
       enableBreadthGate: false,
       regimeGateMode: 'none',
+      sentimentGateMode: 'none',
       enableHygieneFilter: false,
       enableClimaxGuard: false,
       enableGeneFilter: false,
       useHistoricalStampDuty: true,
+      zombieExitEnabled: false,
       lookbackYears: 2,
       ...BASE_FRICTION,
     },
@@ -259,7 +342,7 @@ export const CHANLUN_BACKTEST_PRESETS: Record<
 };
 
 export const DEFAULT_ASHARE_CHANLUN_BACKTEST_CONFIG: AShareChanlunBacktestConfig =
-  CHANLUN_BACKTEST_PRESETS.v2_ashare.config;
+  CHANLUN_BACKTEST_PRESETS.v3_ashare.config;
 
 export function getAShareStampDutyRate(
   tradeDate: string,
@@ -277,9 +360,17 @@ export function createChanlunBacktestConfigFromPreset(
   overrides: Partial<AShareChanlunBacktestConfig> = {},
 ): AShareChanlunBacktestConfig {
   const base = CHANLUN_BACKTEST_PRESETS[presetId].config;
+  const resolvedGateMode =
+    overrides.sentimentGateMode ??
+    overrides.regimeGateMode ??
+    base.sentimentGateMode ??
+    base.regimeGateMode ??
+    'none';
   return {
     ...base,
     ...overrides,
+    regimeGateMode: resolvedGateMode,
+    sentimentGateMode: resolvedGateMode,
     buyTypes: {
       ...base.buyTypes,
       ...(overrides.buyTypes ?? {}),
@@ -293,7 +384,14 @@ export type AShareCrossSectionalBreadthInput = {
   pctAboveMa20: number;
   limitUpCount: number;
   limitDownCount: number;
+  explodedCount?: number;
   explodedRate: number;
+  yestLuN?: number;
+  yestLuPrem1d?: number | null;
+  yestLuPrem3d?: number | null;
+  blastRate1d?: number | null;
+  blastRate3d?: number | null;
+  maxHeight?: number | null;
 };
 
 export type AShareLiveBreadthSnapshot = {
@@ -303,6 +401,13 @@ export type AShareLiveBreadthSnapshot = {
   limitDownCount: number;
   explodedCount?: number;
   explodedRate: number;
+  blastRate1d?: number | null;
+  blastRate3d?: number | null;
+  yestLuPrem1d?: number | null;
+  yestLuPrem3d?: number | null;
+  maxHeight?: number | null;
+  promoRate?: number | null;
+  source?: string;
 };
 
 export type AShareBreadthPoint = {
@@ -320,11 +425,61 @@ export type AShareBreadthPoint = {
   pctAboveMa20?: number | null;
   minPrev5PctAboveMa20?: number | null;
   prevPctAboveMa20?: number | null;
+  dBreadth3?: number | null;
+  dBreadth5?: number | null;
   limitUpCount?: number | null;
   limitDownCount?: number | null;
+  explodedCount?: number | null;
   explodedRate?: number | null;
+  blastRate1d?: number | null;
+  blastRate3d?: number | null;
+  yestLuPrem1d?: number | null;
+  yestLuPrem3d?: number | null;
+  maxHeight?: number | null;
   isIceRecovery?: boolean;
   isProxyBreadth?: boolean;
+  isProxySentiment?: boolean;
+};
+
+export type AShareV3SentimentEvaluation = {
+  date: string | null;
+  state: AShareV3SentimentState;
+  stateCn: AShareV3SentimentStateCn;
+  mainBull: boolean;
+  smallBull: boolean;
+  ownBoardBull: boolean;
+  allow10: boolean;
+  allow20: boolean;
+  allowOwnTrend: boolean;
+  allowIceB1: boolean;
+  bearFreeze: boolean;
+  highDiv: boolean;
+  slotMult: number;
+  budget: number;
+  regimeBudgetPct: number;
+  recommendedMaxSlots: number;
+  recommendedSlots: number;
+  pctAboveMa20: number | null;
+  dBreadth5: number;
+  limitUpCount: number;
+  limitDownCount: number;
+  explodedCount: number;
+  blastRate1d: number;
+  blastRate3d: number;
+  yestLuPrem1d: number;
+  yestLuPrem3d: number;
+  maxHeight: number;
+  isProxyTelemetry: boolean;
+};
+
+export type AShareV3RegimeThresholds = {
+  iceSlots?: number;
+  iceBudget?: number;
+  ebbPrem?: number;
+  divBlast?: number;
+  divPrem?: number;
+  mainRelayPrem?: number;
+  recommendedMaxSlots?: number;
 };
 
 export type AShareV2RegimeEvaluation = {
@@ -357,6 +512,8 @@ export type AShareChanlunBacktestTrade = {
   exitDate: string;
   exitPx: number;
   exitReason: string;
+  exitTag?: AShareChanlunExitTag | null;
+  entrySentimentState?: AShareV3SentimentState;
   holdDays: number;
   weight: number;
   returnPct: number;
@@ -394,6 +551,7 @@ export type AShareChanlunEquityPoint = {
   positionWeight: number;
   regime: MarketBreadthRegime;
   v2Tier: AShareV2RegimeTier;
+  v3State: AShareV3SentimentState;
 };
 
 export type AShareChanlunBacktestKpis = {
@@ -419,6 +577,7 @@ export type AShareChanlunBacktestKpis = {
   climaxTrapBlockedCount: number;
   geneFilteredCount: number;
   hygieneFilteredCount: number;
+  zombieExitCount: number;
   stampDutyPreCutoverTrades: number;
   stampDutyPostCutoverTrades: number;
   currentPosition: {
@@ -442,6 +601,7 @@ export type AShareChanlunBacktestResult = {
   evalEndDate: string | null;
   tradingDays: number;
   latestV2Regime: AShareV2RegimeEvaluation;
+  latestV3Sentiment: AShareV3SentimentEvaluation;
   kpis: AShareChanlunBacktestKpis;
   equityCurve: AShareChanlunEquityPoint[];
   trades: AShareChanlunBacktestTrade[];
@@ -472,6 +632,7 @@ function clamp(v: number, lo: number, hi: number): number {
 type IndexTrendSample = {
   date: string;
   close: number;
+  ret1: number;
   ma20: number;
   dist20: number;
   above20: boolean;
@@ -501,6 +662,8 @@ function extractIndexTrendByDate(
   let s50 = 0;
   for (let i = 0; i < n; i += 1) {
     const c = parsed[i]!.close;
+    const prevC = i > 0 ? parsed[i - 1]!.close : c;
+    const ret1 = prevC > 0 ? c / prevC - 1 : 0;
     s20 += c;
     s50 += c;
     if (i >= 20) s20 -= parsed[i - 20]!.close;
@@ -515,6 +678,7 @@ function extractIndexTrendByDate(
       map.set(parsed[i]!.date, {
         date: parsed[i]!.date,
         close: c,
+        ret1,
         ma20: m20,
         dist20: m20 > 0 ? (c - m20) / m20 : 0,
         above20: c >= m20,
@@ -563,6 +727,8 @@ export function computeCausalBreadthSeries(input: {
   let lastCy: IndexTrendSample | null = null;
   let last1000: IndexTrendSample | null = null;
   const recentPctAb20: number[] = [];
+  const premHistory: Array<{ n: number; sumPrem: number }> = [];
+  const blastHistory: Array<{ hit: number; exp: number }> = [];
 
   for (const date of dates) {
     if (m300.has(date)) last300 = m300.get(date)!;
@@ -597,45 +763,67 @@ export function computeCausalBreadthSeries(input: {
     const budgetMultiplier: 1 | 0.5 | 0.3 =
       regime === 'RISK_ON' ? 1 : regime === 'CAUTION' ? 0.5 : 0.3;
 
-    // V2 Dual-Index + Cross-Sectional Breadth (with strictly causal index-derived proxy fallback)
+    // V2/V3 Dual-Index + Cross-Sectional Breadth & Sentiment (with strictly causal index-derived proxy fallback)
     const cs = csMap.get(date);
     const liveSnap =
       input.liveBreadthSnapshot && input.liveBreadthSnapshot.asOf === date
         ? input.liveBreadthSnapshot
         : null;
 
+    const samples = [last300, lastCy, last1000].filter(
+      (s): s is IndexTrendSample => s !== null,
+    );
+    const avgDist20 =
+      samples.length > 0
+        ? samples.reduce((sum, s) => sum + s.dist20, 0) / samples.length
+        : 0;
+    const avgRet1 =
+      samples.length > 0
+        ? samples.reduce((sum, s) => sum + s.ret1, 0) / samples.length
+        : 0;
+
     let pctAboveMa20: number;
     let limitUpCount: number;
     let limitDownCount: number;
+    let explodedCount: number;
     let explodedRate: number;
     let isProxyBreadth = false;
 
     if (cs) {
       pctAboveMa20 = clamp(cs.pctAboveMa20, 0, 1);
-      limitUpCount = cs.limitUpCount;
-      limitDownCount = cs.limitDownCount;
+      limitUpCount = Math.max(0, Math.round(cs.limitUpCount));
+      limitDownCount = Math.max(0, Math.round(cs.limitDownCount));
       explodedRate = clamp(cs.explodedRate, 0, 1);
+      if (cs.explodedCount !== undefined && Number.isFinite(cs.explodedCount)) {
+        explodedCount = Math.max(0, Math.round(cs.explodedCount));
+      } else {
+        explodedCount =
+          explodedRate >= 0.999
+            ? Math.max(1, limitUpCount)
+            : Math.round((limitUpCount * explodedRate) / Math.max(0.001, 1 - explodedRate));
+      }
     } else if (liveSnap && liveSnap.pctAboveMa20 !== null && Number.isFinite(liveSnap.pctAboveMa20)) {
       pctAboveMa20 = clamp(
         liveSnap.pctAboveMa20 > 1 ? liveSnap.pctAboveMa20 / 100 : liveSnap.pctAboveMa20,
         0,
         1,
       );
-      limitUpCount = liveSnap.limitUpCount;
-      limitDownCount = liveSnap.limitDownCount;
+      limitUpCount = Math.max(0, Math.round(liveSnap.limitUpCount));
+      limitDownCount = Math.max(0, Math.round(liveSnap.limitDownCount));
       explodedRate = clamp(
         liveSnap.explodedRate > 1 ? liveSnap.explodedRate / 100 : liveSnap.explodedRate,
         0,
         1,
       );
+      explodedCount =
+        liveSnap.explodedCount !== undefined && Number.isFinite(liveSnap.explodedCount)
+          ? Math.max(0, Math.round(liveSnap.explodedCount))
+          : explodedRate >= 0.999
+            ? Math.max(1, limitUpCount)
+            : Math.round((limitUpCount * explodedRate) / Math.max(0.001, 1 - explodedRate));
     } else {
       isProxyBreadth = true;
-      const samples = [last300, lastCy, last1000].filter(
-        (s): s is IndexTrendSample => s !== null,
-      );
       if (samples.length > 0) {
-        const avgDist20 =
-          samples.reduce((sum, s) => sum + s.dist20, 0) / samples.length;
         const above20Share =
           samples.filter((s) => s.above20).length / samples.length;
         pctAboveMa20 = round4(
@@ -643,9 +831,9 @@ export function computeCausalBreadthSeries(input: {
         );
         const risingShare =
           samples.filter((s) => s.ma20Rising || s.dist20 > -0.01).length / samples.length;
-        limitUpCount = liveSnap ? liveSnap.limitUpCount : Math.round(15 + pctAboveMa20 * 75);
+        limitUpCount = liveSnap ? Math.max(0, Math.round(liveSnap.limitUpCount)) : Math.round(15 + pctAboveMa20 * 75);
         limitDownCount = liveSnap
-          ? liveSnap.limitDownCount
+          ? Math.max(0, Math.round(liveSnap.limitDownCount))
           : Math.round((1 - pctAboveMa20) * (1 - risingShare * 0.5) * 45);
         explodedRate = liveSnap
           ? clamp(
@@ -654,19 +842,28 @@ export function computeCausalBreadthSeries(input: {
               1,
             )
           : round4(clamp(0.28 + Math.max(0, -avgDist20 * 4), 0.15, 0.6));
+        explodedCount =
+          liveSnap && liveSnap.explodedCount !== undefined && Number.isFinite(liveSnap.explodedCount)
+            ? Math.max(0, Math.round(liveSnap.explodedCount))
+            : Math.round((limitUpCount * explodedRate) / Math.max(0.05, 1 - explodedRate));
       } else {
         pctAboveMa20 = 0.5;
         limitUpCount = 40;
         limitDownCount = 10;
         explodedRate = 0.28;
+        explodedCount = 16;
       }
     }
 
-    const prevPctAboveMa20 =
-      recentPctAb20.length > 0 ? recentPctAb20[recentPctAb20.length - 1]! : null;
+    const curIdx = recentPctAb20.length;
+    const prevPctAboveMa20 = curIdx > 0 ? recentPctAb20[curIdx - 1]! : null;
     const prev5Slice = recentPctAb20.slice(-5);
     const minPrev5PctAboveMa20 =
       prev5Slice.length > 0 ? Math.min(...prev5Slice) : null;
+    const brPrev3 = curIdx >= 3 ? recentPctAb20[curIdx - 3]! : pctAboveMa20;
+    const brPrev5 = curIdx >= 5 ? recentPctAb20[curIdx - 5]! : pctAboveMa20;
+    const dBreadth3 = round4(pctAboveMa20 - brPrev3);
+    const dBreadth5 = round4(pctAboveMa20 - brPrev5);
 
     const isIceRecovery =
       minPrev5PctAboveMa20 !== null &&
@@ -677,6 +874,92 @@ export function computeCausalBreadthSeries(input: {
       pctAboveMa20 < 0.32;
 
     recentPctAb20.push(pctAboveMa20);
+
+    // Strictly causal V3 relay premium & blast rate telemetry
+    const hitLu = limitUpCount + explodedCount;
+    const computedBlast1d =
+      cs?.blastRate1d != null && Number.isFinite(cs.blastRate1d)
+        ? clamp(cs.blastRate1d, 0, 1)
+        : liveSnap?.blastRate1d != null && Number.isFinite(liveSnap.blastRate1d)
+          ? clamp(liveSnap.blastRate1d > 1 ? liveSnap.blastRate1d / 100 : liveSnap.blastRate1d, 0, 1)
+          : cs?.explodedCount !== undefined || liveSnap?.explodedCount !== undefined
+            ? hitLu >= 3
+              ? explodedCount / hitLu
+              : hitLu > 0
+                ? explodedCount / (hitLu + 2)
+                : 0
+            : explodedRate;
+    const blastRate1d = round4(clamp(computedBlast1d, 0, 1));
+
+    const hasRealPrem =
+      (cs?.yestLuPrem1d != null && Number.isFinite(cs.yestLuPrem1d)) ||
+      (liveSnap?.yestLuPrem1d != null && Number.isFinite(liveSnap.yestLuPrem1d));
+    const isProxySentiment = !hasRealPrem && !cs?.yestLuPrem3d && !liveSnap?.yestLuPrem3d;
+
+    const yestLuPrem1dRaw =
+      cs?.yestLuPrem1d != null && Number.isFinite(cs.yestLuPrem1d)
+        ? cs.yestLuPrem1d
+        : liveSnap?.yestLuPrem1d != null && Number.isFinite(liveSnap.yestLuPrem1d)
+          ? liveSnap.yestLuPrem1d
+          : clamp(avgRet1 * 0.9 + avgDist20 * 0.18 + dBreadth5 * 0.04, -0.05, 0.05);
+    const yestLuPrem1d = round4(yestLuPrem1dRaw);
+
+    const premSampleN =
+      cs?.yestLuN !== undefined && Number.isFinite(cs.yestLuN)
+        ? Math.max(0, Math.round(cs.yestLuN))
+        : Math.max(3, limitUpCount);
+
+    premHistory.push({ n: premSampleN, sumPrem: premSampleN * yestLuPrem1d });
+    blastHistory.push({ hit: hitLu, exp: explodedCount });
+
+    let wN = 0;
+    let wPrem = 0;
+    let wHit = 0;
+    let wExp = 0;
+    const histIdx = premHistory.length - 1;
+    for (let k = Math.max(0, histIdx - 2); k <= histIdx; k += 1) {
+      wN += premHistory[k]!.n;
+      wPrem += premHistory[k]!.sumPrem;
+      wHit += blastHistory[k]!.hit;
+      wExp += blastHistory[k]!.exp;
+    }
+
+    const yestLuPrem3d =
+      cs?.yestLuPrem3d != null && Number.isFinite(cs.yestLuPrem3d)
+        ? round4(cs.yestLuPrem3d)
+        : liveSnap?.yestLuPrem3d != null && Number.isFinite(liveSnap.yestLuPrem3d)
+          ? round4(liveSnap.yestLuPrem3d)
+          : round4(wN >= 3 ? wPrem / wN : wN > 0 ? wPrem / (wN + 2) : 0);
+
+    const blastRate3d =
+      cs?.blastRate3d != null && Number.isFinite(cs.blastRate3d)
+        ? round4(clamp(cs.blastRate3d, 0, 1))
+        : liveSnap?.blastRate3d != null && Number.isFinite(liveSnap.blastRate3d)
+          ? round4(
+              clamp(
+                liveSnap.blastRate3d > 1 ? liveSnap.blastRate3d / 100 : liveSnap.blastRate3d,
+                0,
+                1,
+              ),
+            )
+          : round4(
+              clamp(wHit >= 5 ? wExp / wHit : wHit > 0 ? wExp / (wHit + 3) : 0, 0, 1),
+            );
+
+    const maxHeight =
+      cs?.maxHeight != null && Number.isFinite(cs.maxHeight)
+        ? Math.max(0, Math.round(cs.maxHeight))
+        : liveSnap?.maxHeight != null && Number.isFinite(liveSnap.maxHeight)
+          ? Math.max(0, Math.round(liveSnap.maxHeight))
+          : limitUpCount === 0
+            ? 0
+            : Math.max(
+                1,
+                Math.min(
+                  9,
+                  Math.round(1 + pctAboveMa20 * 5 + Math.max(0, yestLuPrem1d * 80)),
+                ),
+              );
 
     out.push({
       date,
@@ -694,11 +977,20 @@ export function computeCausalBreadthSeries(input: {
       minPrev5PctAboveMa20:
         minPrev5PctAboveMa20 !== null ? round4(minPrev5PctAboveMa20) : null,
       prevPctAboveMa20: prevPctAboveMa20 !== null ? round4(prevPctAboveMa20) : null,
+      dBreadth3,
+      dBreadth5,
       limitUpCount,
       limitDownCount,
+      explodedCount,
       explodedRate: round4(explodedRate),
+      blastRate1d,
+      blastRate3d,
+      yestLuPrem1d,
+      yestLuPrem3d,
+      maxHeight,
       isIceRecovery,
       isProxyBreadth,
+      isProxySentiment,
     });
   }
 
@@ -809,6 +1101,301 @@ export function evaluateAShareV2Regime(
     explodedRate: pt.explodedRate ?? null,
     isProxyBreadth: Boolean(pt.isProxyBreadth),
   };
+}
+
+export function formatV3SentimentStateCn(
+  state: AShareV3SentimentState,
+): AShareV3SentimentStateCn {
+  switch (state) {
+    case 'MAIN_UP':
+      return '主升';
+    case 'LAUNCH':
+      return '启动';
+    case 'ICE_REBOUND':
+      return '冰点修复';
+    case 'HIGH_DIVERGENCE':
+      return '高位分歧';
+    case 'FREEZE_EBB':
+    default:
+      return '退潮冰封';
+  }
+}
+
+/**
+ * Evaluate exact V3_Balanced_AC 5-State A-Share Sentiment Cycle (strictly causal T-1 close).
+ * Matches `evalRegimeV3` from `run_v3_full_ablation_and_audits.mjs` bit-for-bit.
+ */
+export function evaluateAShareV3Regime(
+  pt: AShareBreadthPoint | null,
+  boardTag: AShareBoardTag = '10cm',
+  thresholds: AShareV3RegimeThresholds = {},
+): AShareV3SentimentEvaluation {
+  const recommendedMaxSlots = Math.max(1, Math.round(thresholds.recommendedMaxSlots ?? 8));
+
+  if (!pt) {
+    return {
+      date: null,
+      state: 'MAIN_UP',
+      stateCn: '主升',
+      mainBull: true,
+      smallBull: true,
+      ownBoardBull: true,
+      allow10: true,
+      allow20: true,
+      allowOwnTrend: true,
+      allowIceB1: true,
+      bearFreeze: false,
+      highDiv: false,
+      slotMult: 1,
+      budget: 1,
+      regimeBudgetPct: 100,
+      recommendedMaxSlots,
+      recommendedSlots: recommendedMaxSlots,
+      pctAboveMa20: null,
+      dBreadth5: 0,
+      limitUpCount: 0,
+      limitDownCount: 0,
+      explodedCount: 0,
+      blastRate1d: 0,
+      blastRate3d: 0,
+      yestLuPrem1d: 0,
+      yestLuPrem3d: 0,
+      maxHeight: 0,
+      isProxyTelemetry: true,
+    };
+  }
+
+  const br = pt.pctAboveMa20 ?? 0.5;
+  const dBr5 = pt.dBreadth5 ?? 0;
+  const lu = pt.limitUpCount ?? 1;
+  const ld = pt.limitDownCount ?? 0;
+  const expRate = pt.explodedRate ?? 0;
+  const expCnt =
+    pt.explodedCount ??
+    (expRate >= 0.999
+      ? Math.max(1, lu)
+      : Math.round((lu * expRate) / Math.max(0.05, 1 - expRate)));
+  const blast1 = pt.blastRate1d ?? expRate;
+  const blast3 = pt.blastRate3d ?? blast1;
+  const prem1 = pt.yestLuPrem1d ?? 0;
+  const prem3 = pt.yestLuPrem3d ?? prem1;
+  const maxHeight = pt.maxHeight ?? 0;
+
+  const mainAb20 = Boolean(pt.csi300Above20);
+  const mainBull = Boolean(pt.csi300Above20 && pt.csi300Above50);
+  const smallAb20 = Boolean(pt.chinextAbove20 || pt.csi1000Above20);
+  const smallBull = Boolean(
+    (pt.chinextAbove20 && pt.chinextAbove50) || (pt.csi1000Above20 && pt.csi1000Above50),
+  );
+  const anyBull = mainBull || smallBull;
+  const bothBull = (mainBull && smallBull) || (anyBull && br >= 0.65);
+
+  const v2ExpPanic = expRate >= 0.65 && ld >= lu;
+  const isIceRecoveryFlag =
+    pt.isIceRecovery !== undefined
+      ? pt.isIceRecovery
+      : pt.minPrev5PctAboveMa20 != null &&
+        pt.prevPctAboveMa20 != null &&
+        pt.minPrev5PctAboveMa20 < 0.22 &&
+        br > pt.prevPctAboveMa20 + 0.02 &&
+        lu >= ld &&
+        br < 0.32;
+  const isIce = br < 0.2 || (isIceRecoveryFlag && br < 0.32);
+  const baseBearFreeze = !mainAb20 && !smallAb20 && br < 0.3;
+
+  const buildOut = (params: {
+    state: AShareV3SentimentState;
+    allow10: boolean;
+    allow20: boolean;
+    allowIceB1: boolean;
+    slotMult: number;
+    budget: number;
+    bearFreeze: boolean;
+    highDiv: boolean;
+  }): AShareV3SentimentEvaluation => {
+    const recommendedSlots =
+      params.slotMult <= 0
+        ? 0
+        : Math.max(
+            1,
+            Math.min(recommendedMaxSlots, Math.round(recommendedMaxSlots * params.slotMult)),
+          );
+    const ownBoardBull = boardTag === '10cm' ? mainBull : smallBull;
+    const allowOwnTrend = boardTag === '10cm' ? params.allow10 : params.allow20;
+
+    return {
+      date: pt.date,
+      state: params.state,
+      stateCn: formatV3SentimentStateCn(params.state),
+      mainBull,
+      smallBull,
+      ownBoardBull,
+      allow10: params.allow10,
+      allow20: params.allow20,
+      allowOwnTrend,
+      allowIceB1: params.allowIceB1,
+      bearFreeze: params.bearFreeze,
+      highDiv: params.highDiv,
+      slotMult: round4(params.slotMult),
+      budget: round4(params.budget),
+      regimeBudgetPct: Math.round(params.budget * 100),
+      recommendedMaxSlots,
+      recommendedSlots,
+      pctAboveMa20: pt.pctAboveMa20 ?? null,
+      dBreadth5: round4(dBr5),
+      limitUpCount: lu,
+      limitDownCount: ld,
+      explodedCount: expCnt,
+      blastRate1d: round4(blast1),
+      blastRate3d: round4(blast3),
+      yestLuPrem1d: round4(prem1),
+      yestLuPrem3d: round4(prem3),
+      maxHeight,
+      isProxyTelemetry: Boolean(pt.isProxyBreadth || pt.isProxySentiment),
+    };
+  };
+
+  // State 2: ICE_REBOUND (冰点修复)
+  if (isIce) {
+    return buildOut({
+      state: 'ICE_REBOUND',
+      allow10: false,
+      allow20: false,
+      allowIceB1: true,
+      slotMult: thresholds.iceSlots ?? 0.67,
+      budget: thresholds.iceBudget ?? 0.8,
+      bearFreeze: baseBearFreeze,
+      highDiv: false,
+    });
+  }
+
+  // State 1: FREEZE_EBB (退潮冰封)
+  const ldPanic = (ld >= 5 && ld > lu) || v2ExpPanic;
+  const negRelayEbb =
+    prem3 < (thresholds.ebbPrem ?? -0.002) && (dBr5 < 0 || br < 0.5);
+  const trendBreadthOk = !ldPanic && !negRelayEbb && br >= 0.38;
+
+  const allow10 = mainBull && trendBreadthOk;
+  const allow20 = smallBull && trendBreadthOk;
+
+  if (!allow10 && !allow20) {
+    return buildOut({
+      state: 'FREEZE_EBB',
+      allow10: false,
+      allow20: false,
+      allowIceB1: false,
+      slotMult: 0,
+      budget: 0,
+      bearFreeze: baseBearFreeze || (ld >= 8 && ld > lu * 2 && br < 0.38),
+      highDiv: false,
+    });
+  }
+
+  // State 5: HIGH_DIVERGENCE (高位分歧) — true high-zone blast spike + fading relay
+  const trueHighDiv =
+    br >= 0.58 &&
+    blast3 >= (thresholds.divBlast ?? 0.45) &&
+    prem3 < (thresholds.divPrem ?? 0.01);
+  if (trueHighDiv) {
+    return buildOut({
+      state: 'HIGH_DIVERGENCE',
+      allow10,
+      allow20,
+      allowIceB1: false,
+      slotMult: 0.5,
+      budget: 0.5,
+      bearFreeze: false,
+      highDiv: true,
+    });
+  }
+
+  // State 4: MAIN_UP (主升主潮) — broad bull tide OR strong relay ecosystem
+  const strongRelayMain =
+    anyBull &&
+    br >= 0.45 &&
+    prem3 >= (thresholds.mainRelayPrem ?? 0.018) &&
+    blast3 < 0.35;
+  if ((bothBull && trendBreadthOk) || strongRelayMain) {
+    return buildOut({
+      state: 'MAIN_UP',
+      allow10: allow10 || (strongRelayMain && mainAb20 && br >= 0.5),
+      allow20: allow20 || (strongRelayMain && smallAb20 && br >= 0.5),
+      allowIceB1: false,
+      slotMult: 1.0,
+      budget: 1.0,
+      bearFreeze: false,
+      highDiv: false,
+    });
+  }
+
+  // State 3: LAUNCH (启动发酵) — structural launch & breadth fermentation
+  const launchStrong = dBr5 >= 0.02 && prem3 >= 0.008 && blast3 < 0.38;
+  return buildOut({
+    state: 'LAUNCH',
+    allow10,
+    allow20,
+    allowIceB1: false,
+    slotMult: launchStrong ? 0.84 : 0.67,
+    budget: launchStrong ? 0.9 : 0.72,
+    bearFreeze: false,
+    highDiv: false,
+  });
+}
+
+/**
+ * Derive a live V3 5-state sentiment evaluation from a Dragon-Head V2 snapshot
+ * (used by /stock-pool and cross-workbench regime badges).
+ */
+export function evaluateV3SentimentFromDragonSnapshot(
+  snapshot: Pick<DragonHeadV2Snapshot, 'asOf' | 'sentiment' | 'marketBreadthThrottle'>,
+  boardTag: AShareBoardTag = '10cm',
+): AShareV3SentimentEvaluation {
+  const pillars = snapshot.marketBreadthThrottle?.pillars;
+  const rawMa20 = pillars?.ma20BreadthPct;
+  const pctAboveMa20 =
+    rawMa20 != null && Number.isFinite(rawMa20)
+      ? clamp(rawMa20 > 1 ? rawMa20 / 100 : rawMa20, 0, 1)
+      : clamp((snapshot.sentiment?.temp ?? 50) / 100, 0.05, 0.95);
+  const rawZb = Number(snapshot.sentiment?.zbRate ?? 0);
+  const blastRate = Number.isFinite(rawZb) ? clamp(rawZb > 1 ? rawZb / 100 : rawZb, 0, 1) : 0;
+  const premDec =
+    snapshot.sentiment?.prem != null && Number.isFinite(snapshot.sentiment.prem)
+      ? round4(snapshot.sentiment.prem / 100)
+      : 0;
+
+  const mainOk = pillars?.csi300Ok ?? snapshot.marketBreadthThrottle?.regime === 'RISK_ON';
+  const smallOk =
+    pillars?.smallGrowthOk ?? snapshot.marketBreadthThrottle?.regime !== 'RISK_OFF';
+
+  const syntheticPt: AShareBreadthPoint = {
+    date: snapshot.asOf,
+    regime: snapshot.marketBreadthThrottle?.regime ?? 'CAUTION',
+    budgetMultiplier: snapshot.marketBreadthThrottle?.budgetMultiplier ?? 0.5,
+    pillarsPassed: pillars?.pillarsPassed ?? 1,
+    pillarsEvaluated: pillars?.pillarsEvaluated ?? 3,
+    csi300Above20: Boolean(mainOk),
+    csi300Above50: Boolean(mainOk),
+    chinextAbove20: Boolean(smallOk),
+    chinextAbove50: Boolean(smallOk),
+    csi1000Above20: Boolean(smallOk),
+    csi1000Above50: Boolean(smallOk),
+    pctAboveMa20: round4(pctAboveMa20),
+    dBreadth5: 0,
+    limitUpCount: Number(snapshot.sentiment?.ztN ?? 0),
+    limitDownCount: Number(snapshot.sentiment?.dtN ?? 0),
+    explodedCount: Number(snapshot.sentiment?.zbN ?? 0),
+    explodedRate: round4(blastRate),
+    blastRate1d: round4(blastRate),
+    blastRate3d: round4(blastRate),
+    yestLuPrem1d: premDec,
+    yestLuPrem3d: premDec,
+    maxHeight: Number(snapshot.sentiment?.maxLb ?? 0),
+    isIceRecovery: snapshot.sentiment?.phase === 'bing',
+    isProxyBreadth: rawMa20 == null,
+    isProxySentiment: snapshot.sentiment?.prem == null,
+  };
+
+  return evaluateAShareV3Regime(syntheticPt, boardTag);
 }
 
 /**
@@ -1040,9 +1627,18 @@ export function runAShareChanlunBacktest(
       ? CHANLUN_BACKTEST_PRESETS[configInput.preset].config
       : DEFAULT_ASHARE_CHANLUN_BACKTEST_CONFIG;
 
+  const resolvedGateMode: AShareChanlunRegimeGateMode =
+    configInput.sentimentGateMode ??
+    configInput.regimeGateMode ??
+    baseCfg.sentimentGateMode ??
+    baseCfg.regimeGateMode ??
+    'g3_legacy';
+
   const config: AShareChanlunBacktestConfig = {
     ...baseCfg,
     ...configInput,
+    regimeGateMode: resolvedGateMode,
+    sentimentGateMode: resolvedGateMode,
     buyTypes: {
       ...baseCfg.buyTypes,
       ...(configInput.buyTypes ?? {}),
@@ -1061,12 +1657,14 @@ export function runAShareChanlunBacktest(
 
   const effectiveRegimeMode: AShareChanlunRegimeGateMode = !config.enableBreadthGate
     ? 'none'
-    : (config.regimeGateMode ?? 'g3_legacy');
+    : resolvedGateMode;
   const useV2Execution =
     config.exitMode === 'ashare_swing_v2' ||
     config.stopLossMode === 'board_adaptive' ||
-    effectiveRegimeMode === 'v2_dual_breadth';
+    effectiveRegimeMode === 'v2_dual_breadth' ||
+    effectiveRegimeMode === 'v3_5state';
   const useHistoricalStampDuty = config.useHistoricalStampDuty ?? true;
+  const recommendedMaxSlots = config.recommendedMaxSlots ?? 8;
 
   const sortedBreadth =
     options.breadthSeries && options.breadthSeries.length > 0
@@ -1076,6 +1674,9 @@ export function runAShareChanlunBacktest(
   const latestBreadthPt =
     n > 0 ? lookupCausalBreadth(sortedBreadth, bars[n - 1]!.tradeDate) : null;
   const latestV2Regime = evaluateAShareV2Regime(latestBreadthPt, boardTag);
+  const latestV3Sentiment = evaluateAShareV3Regime(latestBreadthPt, boardTag, {
+    recommendedMaxSlots,
+  });
 
   if (n < 25) {
     return {
@@ -1088,6 +1689,7 @@ export function runAShareChanlunBacktest(
       evalEndDate: bars[n - 1]?.tradeDate ?? null,
       tradingDays: 0,
       latestV2Regime,
+      latestV3Sentiment,
       kpis: {
         totalReturnPct: 0,
         buyHoldReturnPct: 0,
@@ -1111,6 +1713,7 @@ export function runAShareChanlunBacktest(
         climaxTrapBlockedCount: 0,
         geneFilteredCount: 0,
         hygieneFilteredCount: 0,
+        zombieExitCount: 0,
         stampDutyPreCutoverTrades: 0,
         stampDutyPostCutoverTrades: 0,
         currentPosition: null,
@@ -1148,6 +1751,7 @@ export function runAShareChanlunBacktest(
     weight: number;
     entryReason: string;
     entryKind: AShareChanlunSignalKind;
+    entrySentimentState: AShareV3SentimentState;
     isB1: boolean;
     reclaimedMa20: boolean;
     stopPx: number;
@@ -1160,6 +1764,7 @@ export function runAShareChanlunBacktest(
     signalIdx: number;
     reason: string;
     kind: AShareChanlunSignalKind;
+    entrySentimentState: AShareV3SentimentState;
     isB1: boolean;
     stopPx: number;
     defensePx: number | null;
@@ -1168,6 +1773,7 @@ export function runAShareChanlunBacktest(
 
   type PendingExit = {
     reason: string;
+    exitTag: AShareChanlunExitTag | null;
     queuedIdx: number;
     deferDays: number;
     firstDeferredOpenPx: number | null;
@@ -1192,6 +1798,7 @@ export function runAShareChanlunBacktest(
   let climaxTrapBlockedCount = 0;
   let geneFilteredCount = 0;
   let hygieneFilteredCount = 0;
+  let zombieExitCount = 0;
   let stampDutyPreCutoverTrades = 0;
   let stampDutyPostCutoverTrades = 0;
 
@@ -1208,6 +1815,9 @@ export function runAShareChanlunBacktest(
     const regime: MarketBreadthRegime = breadthPt?.regime ?? 'RISK_ON';
     const regimeMult: 1 | 0.5 | 0.3 = breadthPt?.budgetMultiplier ?? 1;
     const v2Regime = evaluateAShareV2Regime(breadthPt, boardTag);
+    const v3Regime = evaluateAShareV3Regime(breadthPt, boardTag, {
+      recommendedMaxSlots,
+    });
 
     // ===== 1. Execute T+1 Open Orders =====
     if (pendingExit && position && t > position.entryIdx) {
@@ -1260,6 +1870,10 @@ export function runAShareChanlunBacktest(
           limitDownExtraGapLossPct = round2(limitDownExtraGapLossPct + extraGapPct);
         }
 
+        if (pendingExit.exitTag === 'ZOMBIE_DRY') {
+          zombieExitCount += 1;
+        }
+
         trades.push({
           id: tradeIdSeq++,
           entryIdx: position.entryIdx,
@@ -1267,10 +1881,12 @@ export function runAShareChanlunBacktest(
           entryPx: position.entryPx,
           entryReason: position.entryReason,
           entryKind: position.entryKind,
+          entrySentimentState: position.entrySentimentState,
           exitIdx: t,
           exitDate: bar.tradeDate,
           exitPx: round2(bar.open),
           exitReason: pendingExit.reason,
+          ...(pendingExit.exitTag ? { exitTag: pendingExit.exitTag } : {}),
           holdDays: t - position.entryIdx,
           weight: position.weight,
           returnPct,
@@ -1326,6 +1942,7 @@ export function runAShareChanlunBacktest(
           weight: pendingEntry.weight,
           entryReason: pendingEntry.reason,
           entryKind: pendingEntry.kind,
+          entrySentimentState: pendingEntry.entrySentimentState,
           isB1: pendingEntry.isB1,
           reclaimedMa20: state.ma20 !== null && state.ma20 > 0 && bar.open >= state.ma20,
           stopPx: adjustedStop,
@@ -1351,6 +1968,7 @@ export function runAShareChanlunBacktest(
       positionWeight: position ? position.weight : 0,
       regime,
       v2Tier: v2Regime.tier,
+      v3State: v3Regime.state,
     });
 
     // ===== 3. Causal Close Decisions (Queue for T+1 Open) =====
@@ -1381,6 +1999,7 @@ export function runAShareChanlunBacktest(
               config.stopLossMode === 'structural'
                 ? '结构止损离场'
                 : '笔底实损止损',
+            exitTag: null,
             queuedIdx: t,
             deferDays: 0,
             firstDeferredOpenPx: null,
@@ -1399,6 +2018,7 @@ export function runAShareChanlunBacktest(
             ) {
               pendingExit = {
                 reason: '一买反弹止盈',
+                exitTag: null,
                 queuedIdx: t,
                 deferDays: 0,
                 firstDeferredOpenPx: null,
@@ -1412,6 +2032,7 @@ export function runAShareChanlunBacktest(
             ) {
               pendingExit = {
                 reason: '一买收复MA10锁盈',
+                exitTag: null,
                 queuedIdx: t,
                 deferDays: 0,
                 firstDeferredOpenPx: null,
@@ -1424,6 +2045,7 @@ export function runAShareChanlunBacktest(
             ) {
               pendingExit = {
                 reason: '一买失守MA20',
+                exitTag: null,
                 queuedIdx: t,
                 deferDays: 0,
                 firstDeferredOpenPx: null,
@@ -1431,19 +2053,24 @@ export function runAShareChanlunBacktest(
             } else if (holdDays >= b1MaxDays) {
               pendingExit = {
                 reason: '一买波段期满',
+                exitTag: null,
                 queuedIdx: t,
                 deferDays: 0,
                 firstDeferredOpenPx: null,
               };
             }
           } else {
-            // Module F: Trend / Pullback Swing-Cycle Lifecycle
+            // Module F: Trend / Pullback Swing-Cycle Lifecycle + V3 Pillar 3 Volume-Dry Zombie Time-Stop
             const swingWindow = config.swingWindowDays ?? 10;
             const swingMaxDays = config.swingMaxDays ?? swingWindow + 15;
+            const activeBearFreeze =
+              effectiveRegimeMode === 'v3_5state' ? v3Regime.bearFreeze : v2Regime.bearFreeze;
+
             if (holdDays >= swingWindow) {
               if (state.ma5 !== null && bar.close < state.ma5) {
                 pendingExit = {
                   reason: '波段破MA5止盈',
+                  exitTag: null,
                   queuedIdx: t,
                   deferDays: 0,
                   firstDeferredOpenPx: null,
@@ -1451,19 +2078,42 @@ export function runAShareChanlunBacktest(
               } else if (holdDays >= swingMaxDays) {
                 pendingExit = {
                   reason: '波段满期轮换',
+                  exitTag: null,
                   queuedIdx: t,
                   deferDays: 0,
                   firstDeferredOpenPx: null,
                 };
               }
-            } else if (
+            }
+            if (
+              !pendingExit &&
               holdDays >= 3 &&
-              v2Regime.bearFreeze &&
+              activeBearFreeze &&
               state.ma20 !== null &&
               bar.close < state.ma20
             ) {
               pendingExit = {
                 reason: '熊市冰点破MA20熔断',
+                exitTag: null,
+                queuedIdx: t,
+                deferDays: 0,
+                firstDeferredOpenPx: null,
+              };
+            }
+            if (
+              !pendingExit &&
+              config.zombieExitEnabled &&
+              holdDays >= Math.max(1, config.zombieMinHoldDays ?? 7) &&
+              unrealPct < (config.zombieMaxRetPct ?? 2.0) &&
+              state.ma10 !== null &&
+              state.ma10 > 0 &&
+              bar.close < state.ma10 &&
+              state.volRatio20 !== null &&
+              state.volRatio20 < (config.zombieMaxVolRatio ?? 0.85)
+            ) {
+              pendingExit = {
+                reason: '缩量僵尸止损',
+                exitTag: 'ZOMBIE_DRY',
                 queuedIdx: t,
                 deferDays: 0,
                 firstDeferredOpenPx: null,
@@ -1488,6 +2138,7 @@ export function runAShareChanlunBacktest(
           if (sellBelowMa20) {
             pendingExit = {
               reason: `顶背离破MA20(${state.sellSignals[0]!.label})`,
+              exitTag: null,
               queuedIdx: t,
               deferDays: 0,
               firstDeferredOpenPx: null,
@@ -1495,6 +2146,7 @@ export function runAShareChanlunBacktest(
           } else if (twoBelowMa20) {
             pendingExit = {
               reason: '连破MA20趋势防守',
+              exitTag: null,
               queuedIdx: t,
               deferDays: 0,
               firstDeferredOpenPx: null,
@@ -1502,6 +2154,25 @@ export function runAShareChanlunBacktest(
           } else if (brokeDefense && t > position.entryIdx) {
             pendingExit = {
               reason: '跌破趋势防守位',
+              exitTag: null,
+              queuedIdx: t,
+              deferDays: 0,
+              firstDeferredOpenPx: null,
+            };
+          } else if (
+            !position.isB1 &&
+            config.zombieExitEnabled &&
+            holdDays >= Math.max(1, config.zombieMinHoldDays ?? 7) &&
+            unrealPct < (config.zombieMaxRetPct ?? 2.0) &&
+            state.ma10 !== null &&
+            state.ma10 > 0 &&
+            bar.close < state.ma10 &&
+            state.volRatio20 !== null &&
+            state.volRatio20 < (config.zombieMaxVolRatio ?? 0.85)
+          ) {
+            pendingExit = {
+              reason: '缩量僵尸止损',
+              exitTag: 'ZOMBIE_DRY',
               queuedIdx: t,
               deferDays: 0,
               firstDeferredOpenPx: null,
@@ -1510,6 +2181,25 @@ export function runAShareChanlunBacktest(
         } else if (state.sellSignals.length > 0) {
           pendingExit = {
             reason: `缠论卖点(${state.sellSignals[0]!.label})`,
+            exitTag: null,
+            queuedIdx: t,
+            deferDays: 0,
+            firstDeferredOpenPx: null,
+          };
+        } else if (
+          !position.isB1 &&
+          config.zombieExitEnabled &&
+          holdDays >= Math.max(1, config.zombieMinHoldDays ?? 7) &&
+          unrealPct < (config.zombieMaxRetPct ?? 2.0) &&
+          state.ma10 !== null &&
+          state.ma10 > 0 &&
+          bar.close < state.ma10 &&
+          state.volRatio20 !== null &&
+          state.volRatio20 < (config.zombieMaxVolRatio ?? 0.85)
+        ) {
+          pendingExit = {
+            reason: '缩量僵尸止损',
+            exitTag: 'ZOMBIE_DRY',
             queuedIdx: t,
             deferDays: 0,
             firstDeferredOpenPx: null,
@@ -1541,6 +2231,17 @@ export function runAShareChanlunBacktest(
             date: bar.tradeDate,
             kind: 'hygiene_filter',
             detail: hygieneFailedReason,
+          });
+        } else if (
+          effectiveRegimeMode === 'v3_5state' &&
+          v3Regime.budget <= 0
+        ) {
+          breadthThrottledCount += 1;
+          blockedEvents.push({
+            idx: t,
+            date: bar.tradeDate,
+            kind: 'breadth_throttle',
+            detail: `${bar.tradeDate} V3 退潮冰封(FREEZE_EBB)禁止新开仓`,
           });
         } else if (
           effectiveRegimeMode === 'v2_dual_breadth' &&
@@ -1579,7 +2280,34 @@ export function runAShareChanlunBacktest(
 
             // 1. Regime gating per signal
             let weight = 1;
-            if (effectiveRegimeMode === 'v2_dual_breadth') {
+            if (effectiveRegimeMode === 'v3_5state') {
+              if (isB1) {
+                if (!v3Regime.allowIceB1) {
+                  blockedBreadthDetail = `${bar.tradeDate} V3 ${v3Regime.stateCn}(${v3Regime.state}) 非冰点修复期不启用一买(${sig.label})`;
+                  continue;
+                }
+                if (sortedBreadth.length > 0 && state.ret5 !== null && state.ret5 > 0.1) {
+                  blockedBreadthDetail = `${bar.tradeDate} V3 冰点一买要求5日涨幅≤10%（当前 ${(state.ret5 * 100).toFixed(1)}%）`;
+                  continue;
+                }
+                weight = v3Regime.budget;
+              } else {
+                if (!v3Regime.allowOwnTrend) {
+                  blockedBreadthDetail = `${bar.tradeDate} V3 ${v3Regime.stateCn}(${v3Regime.state}) 本板块(${boardTag})趋势未放行拦截(${sig.label})`;
+                  continue;
+                }
+                if (
+                  sortedBreadth.length > 0 &&
+                  state.ma20 !== null &&
+                  state.ma20 > 0 &&
+                  bar.close < state.ma20
+                ) {
+                  blockedBreadthDetail = `${bar.tradeDate} V3 趋势买点要求收盘≥MA20拦截(${sig.label})`;
+                  continue;
+                }
+                weight = v3Regime.budget;
+              }
+            } else if (effectiveRegimeMode === 'v2_dual_breadth') {
               if (isB1) {
                 if (!v2Regime.allowIceB1) {
                   blockedBreadthDetail = `${bar.tradeDate} V2 ${v2Regime.tier} 非冰点期不启用一买(${sig.label})`;
@@ -1704,6 +2432,17 @@ export function runAShareChanlunBacktest(
                 })
               : buySignalPriority(sig.kind);
 
+            // V3 HIGH_DIVERGENCE selectivity floor: non-B1 setups must score >= 4.0
+            if (
+              effectiveRegimeMode === 'v3_5state' &&
+              v3Regime.highDiv &&
+              !isB1 &&
+              score < 4.0
+            ) {
+              blockedBreadthDetail = `${bar.tradeDate} V3 高位分歧(HIGH_DIVERGENCE)要求TightGene≥4.0拦截(${sig.label}, 得分 ${score.toFixed(2)})`;
+              continue;
+            }
+
             validCandidates.push({
               sig,
               isB1,
@@ -1723,9 +2462,11 @@ export function runAShareChanlunBacktest(
                 date: bar.tradeDate,
                 kind: 'breadth_throttle',
                 detail:
-                  effectiveRegimeMode === 'v2_dual_breadth'
-                    ? `${bar.tradeDate} V2 ${v2Regime.tier} 仓位配额 ${Math.round(chosen.weight * 100)}%`
-                    : `${bar.tradeDate} G3 ${regime} 仓位降档至 ${Math.round(chosen.weight * 100)}%`,
+                  effectiveRegimeMode === 'v3_5state'
+                    ? `${bar.tradeDate} V3 ${v3Regime.stateCn}(${v3Regime.state}) 仓位预算 ${Math.round(chosen.weight * 100)}%`
+                    : effectiveRegimeMode === 'v2_dual_breadth'
+                      ? `${bar.tradeDate} V2 ${v2Regime.tier} 仓位配额 ${Math.round(chosen.weight * 100)}%`
+                      : `${bar.tradeDate} G3 ${regime} 仓位降档至 ${Math.round(chosen.weight * 100)}%`,
               });
             }
 
@@ -1733,6 +2474,7 @@ export function runAShareChanlunBacktest(
               signalIdx: t,
               reason: chosen.sig.label,
               kind: chosen.sig.kind,
+              entrySentimentState: v3Regime.state,
               isB1: chosen.isB1,
               stopPx: chosen.stopPx,
               defensePx: chosen.sig.trendDefensePx ?? state.trendDefensePx,
@@ -1817,6 +2559,7 @@ export function runAShareChanlunBacktest(
       entryPx: position.entryPx,
       entryReason: position.entryReason,
       entryKind: position.entryKind,
+      entrySentimentState: position.entrySentimentState,
       exitIdx: n - 1,
       exitDate: lastBar.tradeDate,
       exitPx: round2(lastBar.close),
@@ -1884,6 +2627,7 @@ export function runAShareChanlunBacktest(
     evalEndDate: bars[n - 1]?.tradeDate ?? null,
     tradingDays,
     latestV2Regime,
+    latestV3Sentiment,
     kpis: {
       totalReturnPct,
       buyHoldReturnPct,
@@ -1907,6 +2651,7 @@ export function runAShareChanlunBacktest(
       climaxTrapBlockedCount,
       geneFilteredCount,
       hygieneFilteredCount,
+      zombieExitCount,
       stampDutyPreCutoverTrades,
       stampDutyPostCutoverTrades,
       currentPosition,
