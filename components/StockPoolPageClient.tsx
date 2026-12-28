@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
@@ -10,6 +11,10 @@ import { ErrorNotice } from '@/components/ErrorNotice';
 import { PoolManagerPanel } from '@/components/PoolManagerPanel';
 import { useWorkspaceSettings } from '@/components/providers/WorkspaceSettingsProvider';
 import { useIsMobileViewport } from '@/components/useIsMobileViewport';
+import {
+  evaluateV3SentimentFromDragonSnapshot,
+  type AShareV3SentimentEvaluation,
+} from '@/lib/chanlun/backtest';
 import { requestBatchDiagnosis, requestDragonHeadV2Snapshot } from '@/lib/client-api';
 import { useToast } from '@/lib/hooks/use-toast';
 import type { ApiError } from '@/lib/contracts/qimen';
@@ -173,6 +178,7 @@ export function StockPoolPageClient({
   const [autoSyncEnabled, setAutoSyncEnabled] = useState<boolean>(true);
   const [isSyncingDragonPool, setIsSyncingDragonPool] = useState(false);
   const [lastSyncAsOf, setLastSyncAsOf] = useState<string | null>(null);
+  const [v3RegimeSummary, setV3RegimeSummary] = useState<AShareV3SentimentEvaluation | null>(null);
   const hasAutoSyncedOnMountRef = useRef(false);
   const isMobileViewport = useIsMobileViewport();
 
@@ -229,6 +235,9 @@ export function StockPoolPageClient({
       setIsSyncingDragonPool(true);
       try {
         const snapshot = await requestDragonHeadV2Snapshot({ mode: 'auto' });
+        if (snapshot?.sentiment) {
+          setV3RegimeSummary(evaluateV3SentimentFromDragonSnapshot(snapshot, '10cm'));
+        }
         const result = syncDragonHeadChanlunToPool(snapshot, {
           force: options.force,
           respectPreference: !options.force,
@@ -680,6 +689,35 @@ export function StockPoolPageClient({
             <span className="mystic-chip" data-testid="pool-last-sync-asof">
               同步基准 {lastSyncAsOf}
             </span>
+          ) : null}
+          {v3RegimeSummary ? (
+            <Link
+              className="mystic-chip"
+              data-testid="pool-v3-regime-badge"
+              href="/chanlun"
+              style={
+                v3RegimeSummary.state === 'FREEZE_EBB'
+                  ? {
+                      background: 'color-mix(in srgb, var(--up) 14%, transparent)',
+                      borderColor: 'color-mix(in srgb, var(--up) 50%, var(--stroke))',
+                      color: 'var(--up)',
+                    }
+                  : v3RegimeSummary.state === 'HIGH_DIVERGENCE'
+                    ? {
+                        background: 'color-mix(in srgb, var(--gold) 15%, transparent)',
+                        borderColor: 'var(--gold)',
+                        color: 'var(--gold)',
+                      }
+                    : {
+                        background: 'var(--tint)',
+                        borderColor: 'var(--jade)',
+                        color: 'var(--jade)',
+                      }
+              }
+            >
+              V3情绪：{v3RegimeSummary.stateCn} ({v3RegimeSummary.regimeBudgetPct}% ·{' '}
+              {v3RegimeSummary.recommendedSlots}/{v3RegimeSummary.recommendedMaxSlots}槽)
+            </Link>
           ) : null}
         </div>
       </header>

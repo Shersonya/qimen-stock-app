@@ -20,6 +20,7 @@ type ChanlunKlineCanvasProps = {
   analysis: AShareChanlunSeriesAnalysis;
   layers: ChanlunLayerVisibility;
   visibleCount: number | 'all';
+  trades?: readonly AShareChanlunBacktestTrade[];
   selectedTrade?: AShareChanlunBacktestTrade | null;
   activeStopPx?: number | null;
   activeDefensePx?: number | null;
@@ -64,6 +65,7 @@ export function ChanlunKlineCanvas({
   analysis,
   layers,
   visibleCount,
+  trades = [],
   selectedTrade = null,
   activeStopPx = null,
   activeDefensePx = null,
@@ -129,6 +131,19 @@ export function ChanlunKlineCanvas({
     }
     return map;
   }, [analysis.signals]);
+
+  const zombieExitTrades = useMemo(
+    () => trades.filter((tr) => !tr.isOpen && tr.exitTag === 'ZOMBIE_DRY'),
+    [trades],
+  );
+
+  const zombieExitByIdx = useMemo(() => {
+    const map = new Map<number, AShareChanlunBacktestTrade>();
+    for (const tr of zombieExitTrades) {
+      map.set(tr.exitIdx, tr);
+    }
+    return map;
+  }, [zombieExitTrades]);
 
   const stopLinePx = activeStopPx ?? analysis.latestGraft.pivotStopPx;
   const defenseLinePx = activeDefensePx ?? analysis.latestGraft.trendDefensePx;
@@ -504,6 +519,44 @@ export function ChanlunKlineCanvas({
         ctx.textAlign = 'center';
         ctx.fillText(text, px + textW / 2, py + 10.5);
       }
+
+      // 9b. V3 Volume-Dry Zombie Time-Stop exit markers
+      for (const ztr of zombieExitTrades) {
+        if (ztr.exitIdx < startIdx || ztr.exitIdx > endIdx) continue;
+        const bar = analysis.bars[ztr.exitIdx];
+        if (!bar) continue;
+
+        const text = '僵尸止损';
+        const textW = Math.max(42, ctx.measureText(text).width + 8);
+        const pillH = 14;
+        const cx = xOf(ztr.exitIdx);
+        let py = Math.max(padTop + 2, yOf(bar.high) - pillH - 10);
+        const px = Math.max(padLeft + 2, Math.min(padLeft + plotW - textW - 2, cx - textW / 2));
+
+        for (let tries = 0; tries < 4; tries += 1) {
+          const overlaps = usedPillRects.some(
+            (r) =>
+              px < r.x2 + 2 &&
+              px + textW > r.x1 - 2 &&
+              py < r.y2 + 1 &&
+              py + pillH > r.y1 - 1,
+          );
+          if (!overlaps) break;
+          py -= pillH + 2;
+          py = Math.max(padTop + 2, py);
+        }
+
+        usedPillRects.push({ x1: px, y1: py, x2: px + textW, y2: py + pillH });
+
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.94)';
+        ctx.beginPath();
+        ctx.roundRect(px, py, textW, pillH, 3);
+        ctx.fill();
+
+        ctx.fillStyle = '#0a1115';
+        ctx.textAlign = 'center';
+        ctx.fillText(text, px + textW / 2, py + 10.5);
+      }
       ctx.textAlign = 'left';
     }
 
@@ -523,11 +576,17 @@ export function ChanlunKlineCanvas({
 
         ctx.fillStyle = color;
         ctx.font = 'bold 10px sans-serif';
-        ctx.fillText(text, Math.min(padLeft + plotW - 36, cx + 6), Math.max(padTop + 12, cy - 6));
+        ctx.fillText(text, Math.min(padLeft + plotW - 48, cx + 6), Math.max(padTop + 12, cy - 6));
       };
       drawTradeFlag(selectedTrade.entryIdx, selectedTrade.entryPx, '买点', jadeCol);
       if (!selectedTrade.isOpen) {
-        drawTradeFlag(selectedTrade.exitIdx, selectedTrade.exitPx, '卖点', upCol);
+        const isZombie = selectedTrade.exitTag === 'ZOMBIE_DRY';
+        drawTradeFlag(
+          selectedTrade.exitIdx,
+          selectedTrade.exitPx,
+          isZombie ? '僵尸止损' : '卖点',
+          isZombie ? '#f59e0b' : upCol,
+        );
       }
     }
 
@@ -583,6 +642,7 @@ export function ChanlunKlineCanvas({
     stopLinePx,
     totalBars,
     width,
+    zombieExitTrades,
   ]);
 
   const activeBarIdx =
@@ -591,6 +651,7 @@ export function ChanlunKlineCanvas({
       : endIdx;
   const hudBar = analysis.bars[activeBarIdx] ?? null;
   const hudSignals = hudBar ? (signalsByPivot.get(hudBar.idx) ?? []) : [];
+  const hudZombieExit = hudBar ? (zombieExitByIdx.get(hudBar.idx) ?? null) : null;
 
   function handlePointerMove(clientX: number) {
     const canvas = canvasRef.current;
@@ -664,6 +725,14 @@ export function ChanlunKlineCanvas({
               style={{ background: 'color-mix(in srgb, var(--down) 16%, transparent)', color: 'var(--down)' }}
             >
               跌停
+            </span>
+          ) : null}
+          {hudZombieExit ? (
+            <span
+              className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+              style={{ background: 'rgba(245, 158, 11, 0.2)', color: '#f59e0b' }}
+            >
+              缩量僵尸止损
             </span>
           ) : null}
           {hudSignals.map((sig) => (

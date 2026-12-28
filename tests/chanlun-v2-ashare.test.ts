@@ -178,17 +178,20 @@ function injectSyntheticSignal(
 }
 
 describe('A-Share-Native Chanlun V2 (Modules A–G)', () => {
-  it('sets v2_ashare as default preset while preserving B0 / G1 / G3 presets intact', () => {
-    expect(DEFAULT_ASHARE_CHANLUN_BACKTEST_CONFIG.preset).toBe('v2_ashare');
-    expect(DEFAULT_ASHARE_CHANLUN_BACKTEST_CONFIG.exitMode).toBe('ashare_swing_v2');
-    expect(DEFAULT_ASHARE_CHANLUN_BACKTEST_CONFIG.stopLossMode).toBe('board_adaptive');
-    expect(DEFAULT_ASHARE_CHANLUN_BACKTEST_CONFIG.maxStopLossPct).toBe('board_adaptive');
-    expect(DEFAULT_ASHARE_CHANLUN_BACKTEST_CONFIG.regimeGateMode).toBe('v2_dual_breadth');
-    expect(DEFAULT_ASHARE_CHANLUN_BACKTEST_CONFIG.buyTypes.b2s).toBe(false);
-    expect(DEFAULT_ASHARE_CHANLUN_BACKTEST_CONFIG.buyTypes.b3a).toBe(false);
-    expect(DEFAULT_ASHARE_CHANLUN_BACKTEST_CONFIG.buyTypes.b3b).toBe(true);
-    expect(DEFAULT_ASHARE_CHANLUN_BACKTEST_CONFIG.buyTypes.zgBreakout).toBe(false);
-    expect(DEFAULT_ASHARE_CHANLUN_BACKTEST_CONFIG.buyTypes.donchian20d).toBe(true);
+  it('preserves v2_ashare preset intact alongside new V3 default and legacy B0 / G1 / G3 presets', () => {
+    expect(DEFAULT_ASHARE_CHANLUN_BACKTEST_CONFIG.preset).toBe('v3_ashare');
+    const v2Cfg = CHANLUN_BACKTEST_PRESETS.v2_ashare.config;
+    expect(v2Cfg.preset).toBe('v2_ashare');
+    expect(v2Cfg.exitMode).toBe('ashare_swing_v2');
+    expect(v2Cfg.stopLossMode).toBe('board_adaptive');
+    expect(v2Cfg.maxStopLossPct).toBe('board_adaptive');
+    expect(v2Cfg.regimeGateMode).toBe('v2_dual_breadth');
+    expect(v2Cfg.zombieExitEnabled).toBe(false);
+    expect(v2Cfg.buyTypes.b2s).toBe(false);
+    expect(v2Cfg.buyTypes.b3a).toBe(false);
+    expect(v2Cfg.buyTypes.b3b).toBe(true);
+    expect(v2Cfg.buyTypes.zgBreakout).toBe(false);
+    expect(v2Cfg.buyTypes.donchian20d).toBe(true);
 
     expect(CHANLUN_BACKTEST_PRESETS.b0_legacy.config.exitMode).toBe('chanlun_sell');
     expect(CHANLUN_BACKTEST_PRESETS.g1_graft.config.exitMode).toBe('trend_defense');
