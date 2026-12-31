@@ -9,6 +9,7 @@ import { BatchDiagnosisPanel } from '@/components/BatchDiagnosisPanel';
 import { DiagnosisCompareTable } from '@/components/DiagnosisCompareTable';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { PoolManagerPanel } from '@/components/PoolManagerPanel';
+import { PremarketSplitCapPanel } from '@/components/PremarketSplitCapPanel';
 import { useWorkspaceSettings } from '@/components/providers/WorkspaceSettingsProvider';
 import { useIsMobileViewport } from '@/components/useIsMobileViewport';
 import {
@@ -16,8 +17,17 @@ import {
   type AShareV3SentimentEvaluation,
 } from '@/lib/chanlun/backtest';
 import { requestBatchDiagnosis, requestDragonHeadV2Snapshot } from '@/lib/client-api';
+import type { DragonHeadV2Snapshot } from '@/lib/contracts/dragon-head-v2';
 import { useToast } from '@/lib/hooks/use-toast';
 import type { ApiError } from '@/lib/contracts/qimen';
+import {
+  buildPremarketSplitCapFromDragonSnapshot,
+  computePremarketQimen0930,
+  getDemoPremarketSplitCapReport,
+  resolveNextTradingWeekday,
+  type PremarketWatchItem,
+} from '@/lib/premarket/splitcap';
+import { getShanghaiDateString } from '@/lib/utils/date';
 import {
   type BatchDiagnosisProgress,
   type ComparisonTableData,
@@ -179,6 +189,9 @@ export function StockPoolPageClient({
   const [isSyncingDragonPool, setIsSyncingDragonPool] = useState(false);
   const [lastSyncAsOf, setLastSyncAsOf] = useState<string | null>(null);
   const [v3RegimeSummary, setV3RegimeSummary] = useState<AShareV3SentimentEvaluation | null>(null);
+  const [dragonSnapshot, setDragonSnapshot] = useState<DragonHeadV2Snapshot | null>(null);
+  const [premarketMaxPerSector, setPremarketMaxPerSector] = useState<number>(2);
+  const [isLoadingPremarket, setIsLoadingPremarket] = useState<boolean>(false);
   const hasAutoSyncedOnMountRef = useRef(false);
   const isMobileViewport = useIsMobileViewport();
 
@@ -226,6 +239,25 @@ export function StockPoolPageClient({
     });
   }, []);
 
+  const loadPremarketSnapshotOnly = useCallback(async () => {
+    if (typeof requestDragonHeadV2Snapshot !== 'function') {
+      return;
+    }
+
+    setIsLoadingPremarket(true);
+    try {
+      const snapshot = await requestDragonHeadV2Snapshot({ mode: 'auto' });
+      setDragonSnapshot(snapshot);
+      if (snapshot?.sentiment) {
+        setV3RegimeSummary(evaluateV3SentimentFromDragonSnapshot(snapshot, '10cm'));
+      }
+    } catch {
+      // Keep fallback Qimen telemetry visible when snapshot endpoint is unavailable.
+    } finally {
+      setIsLoadingPremarket(false);
+    }
+  }, []);
+
   const syncTodayDragonChanlun = useCallback(
     async (options: { force?: boolean; silent?: boolean } = {}) => {
       if (typeof requestDragonHeadV2Snapshot !== 'function') {
@@ -233,8 +265,10 @@ export function StockPoolPageClient({
       }
 
       setIsSyncingDragonPool(true);
+      setIsLoadingPremarket(true);
       try {
         const snapshot = await requestDragonHeadV2Snapshot({ mode: 'auto' });
+        setDragonSnapshot(snapshot);
         if (snapshot?.sentiment) {
           setV3RegimeSummary(evaluateV3SentimentFromDragonSnapshot(snapshot, '10cm'));
         }
@@ -261,6 +295,7 @@ export function StockPoolPageClient({
         }
       } finally {
         setIsSyncingDragonPool(false);
+        setIsLoadingPremarket(false);
       }
     },
     [setToastMessage, syncPoolState],
@@ -272,18 +307,21 @@ export function StockPoolPageClient({
       if (
         !demoMode &&
         !hasAutoSyncedOnMountRef.current &&
-        getAutoSyncDragonPoolEnabled() &&
         typeof requestDragonHeadV2Snapshot === 'function'
       ) {
         hasAutoSyncedOnMountRef.current = true;
-        void syncTodayDragonChanlun({ force: false, silent: true });
+        if (getAutoSyncDragonPoolEnabled()) {
+          void syncTodayDragonChanlun({ force: false, silent: true });
+        } else {
+          void loadPremarketSnapshotOnly();
+        }
       }
     }, 0);
 
     return () => {
       window.clearTimeout(timer);
     };
-  }, [demoMode, syncPoolState, syncTodayDragonChanlun]);
+  }, [demoMode, loadPremarketSnapshotOnly, syncPoolState, syncTodayDragonChanlun]);
 
   function handleToggleAutoSync() {
     const next = !autoSyncEnabled;
@@ -310,6 +348,46 @@ export function StockPoolPageClient({
     () => createSnapshotComparison(activePool, selectedSnapshot),
     [activePool, selectedSnapshot],
   );
+  const fallbackPremarketQimen = useMemo(
+    () => computePremarketQimen0930(resolveNextTradingWeekday(getShanghaiDateString())),
+    [],
+  );
+  const premarketReport = useMemo(() => {
+    if (dragonSnapshot) {
+      return buildPremarketSplitCapFromDragonSnapshot(dragonSnapshot, {
+        maxPerSector: premarketMaxPerSector,
+      });
+    }
+    if (demoMode) {
+      return getDemoPremarketSplitCapReport({
+        maxPerSector: premarketMaxPerSector,
+      });
+    }
+    return null;
+  }, [demoMode, dragonSnapshot, premarketMaxPerSector]);
+  const pooledCodes = useMemo(
+    () => new Set((activePool?.stocks ?? []).map((stock) => stock.stockCode)),
+    [activePool],
+  );
+
+  function handleAddPremarketStock(item: PremarketWatchItem) {
+    withPoolRefresh(() => {
+      const targetPool = getActivePool() ?? createPool('盘前08:50观察池', []);
+      const asOf = premarketReport?.asOfDate ?? getShanghaiDateString();
+      addToPool(targetPool.id, [
+        {
+          stockCode: item.code,
+          stockName: item.name,
+          market: item.market,
+          addReason: 'manual',
+          addDate: asOf,
+          addedAsOf: asOf,
+          addSource: `盘前08:50 · ${item.sizeLabel} · ${item.chanlunTag}`,
+          ...(item.chanlunGraft ? { chanlunGraft: item.chanlunGraft } : {}),
+        },
+      ]);
+    }, `已将 ${item.code} ${item.name} 加入当前观察池。`);
+  }
 
   function showToast(message: string) {
     setToastMessage(message);
@@ -742,11 +820,31 @@ export function StockPoolPageClient({
 
       {!isMobileViewport ? (
         <nav aria-label="股票池分区" className="mt-6 flex flex-wrap gap-2">
+          <a className="mystic-chip" href="#premarket-splitcap-section">盘前 08:50 观察单</a>
           <a className="mystic-chip" href="#pool-manager-section">股票管理</a>
           <a className="mystic-chip" href="#pool-diagnosis-section">批量诊断</a>
           <a className="mystic-chip" href="#pool-history-section">历史与快照</a>
         </nav>
       ) : null}
+
+      <div className="mt-6 min-w-0" id="premarket-splitcap-section">
+        <PremarketSplitCapPanel
+          fallbackQimen={fallbackPremarketQimen}
+          fromPath={pathname}
+          isLoading={isLoadingPremarket || isSyncingDragonPool}
+          maxPerSector={premarketMaxPerSector}
+          mobileMode={isMobileViewport}
+          onAddStockToPool={handleAddPremarketStock}
+          onMaxPerSectorChange={setPremarketMaxPerSector}
+          onRefreshSnapshot={
+            !demoMode && typeof requestDragonHeadV2Snapshot === 'function'
+              ? () => void loadPremarketSnapshotOnly()
+              : undefined
+          }
+          pooledCodes={pooledCodes}
+          report={premarketReport}
+        />
+      </div>
 
       {isMobileViewport ? (
         <div className="mt-6 space-y-6" data-testid="stock-pool-mobile-layout">
