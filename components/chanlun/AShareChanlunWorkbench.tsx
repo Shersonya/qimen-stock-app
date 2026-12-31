@@ -567,6 +567,18 @@ export function AShareChanlunWorkbench({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Link
+            className="mystic-chip font-semibold"
+            data-testid="chanlun-premarket-link"
+            href="/stock-pool#premarket-splitcap-section"
+            style={{
+              background: 'var(--tint)',
+              borderColor: 'var(--jade)',
+              color: 'var(--jade)',
+            }}
+          >
+            盘前 08:50 大小盘观察单 →
+          </Link>
           <span className="mystic-chip">V3 5态情绪 · 零前视</span>
           <span className="mystic-chip">A股微观约束</span>
           <span className="mystic-chip">
